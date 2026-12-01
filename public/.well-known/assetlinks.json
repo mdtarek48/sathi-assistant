@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sathi.assistant",
+      "sha256_cert_fingerprints": [
+        "0E:6A:79:62:D8:75:2E:DF:A4:CA:95:56:D9:FC:ED:00:31:C6:10:E1:F8:BD:93:0D:16:8D:57:99:B4:92:49:F5"
+      ]
+    }
+  }
+]
