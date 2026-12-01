@@ -263,6 +263,8 @@ app.post('/api/chat', async (req, res) => {
     reply: result.reply,
     action: result.action,
     provider: result.provider,
+    webSearched: Boolean(result.webSearched),
+    sources: result.sources || [],
     aiError: result.aiError || null,
     needsApiKeyHint: Boolean(result.needsApiKeyHint),
     createdReminder,

@@ -439,7 +439,9 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
     const data = await res.json();
     typingEl.remove();
 
-    const providerLabel = data.provider === 'gemini' ? 'সাথী (Gemini AI)' : 'সাথী (লোকাল মোড)';
+    const providerLabel = data.provider === 'gemini'
+      ? (data.webSearched ? 'সাথী (🌐 ওয়েব সার্চ + Gemini)' : 'সাথী (Gemini AI)')
+      : 'সাথী (লোকাল মোড)';
     const { speakBtn } = appendMessage('assistant', data.reply, providerLabel);
     state.history.push({ role: 'assistant', text: data.reply });
     saveHistory();
