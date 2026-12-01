@@ -61,16 +61,13 @@ body {
   gap: 10px;
 }
 
-.avatar {
+.avatar, .avatar-img {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(135deg, var(--primary), var(--accent));
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 1.1rem;
-  color: #fff;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .brand h1 {
@@ -556,10 +553,9 @@ body {
     font-size: 0.95rem;
   }
 
-  .avatar {
+  .avatar, .avatar-img {
     width: 36px;
     height: 36px;
-    font-size: 1rem;
   }
 
   .live-pill-btn {
