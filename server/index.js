@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDb, saveDb } from './store.js';
@@ -17,7 +18,31 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
-app.use(express.static(PUBLIC_DIR));
+app.use(express.static(PUBLIC_DIR, { dotfiles: 'allow' }));
+
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  if (process.env.ASSETLINKS_JSON) {
+    res.setHeader('Content-Type', 'application/json');
+    return res.send(process.env.ASSETLINKS_JSON);
+  }
+  if (process.env.ANDROID_PACKAGE_NAME && process.env.ANDROID_SHA256) {
+    return res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: process.env.ANDROID_PACKAGE_NAME.trim(),
+          sha256_cert_fingerprints: [process.env.ANDROID_SHA256.trim()]
+        }
+      }
+    ]);
+  }
+  const filePath = path.join(PUBLIC_DIR, '.well-known', 'assetlinks.json');
+  if (fs.existsSync(filePath)) {
+    return res.sendFile(filePath);
+  }
+  return res.status(404).json([]);
+});
 
 const initialDb = loadDb();
 configureWebPush(initialDb.vapidKeys);

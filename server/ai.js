@@ -32,7 +32,16 @@ function parseJsonResponse(rawText) {
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    // Recover gracefully if model returned plain text or unescaped newlines
+    const replyMatch = cleaned.match(/"reply"\s*:\s*"([\s\S]*?)"\s*(?:,|\})/);
+    if (replyMatch) {
+      return { action: 'chat', reply: replyMatch[1].replace(/\\n/g, '\n') };
+    }
+    return { action: 'chat', reply: cleaned };
+  }
 }
 
 function pcm16ToWav(pcmBuffer, sampleRate = 24000, channels = 1) {
@@ -184,13 +193,20 @@ export async function processAssistantMessage({
 
   try {
     // Fastest reliable models first (~1s response time)
-    const models = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash'];
+    const models = [
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-3.7-flash',
+      'gemini-3.8-flash'
+    ];
     let res = null;
     for (const model of models) {
       try {
-        res = await callGeminiModel(model, apiKey.trim(), payload, 8000);
+        res = await callGeminiModel(model, apiKey.trim(), payload, 12000);
         if (res.ok) break;
         if (res.status !== 404 && res.status !== 503 && res.status !== 429) break;
+        await new Promise((r) => setTimeout(r, 350));
       } catch {
         // timeout/network -> try next fast model
       }
@@ -199,6 +215,14 @@ export async function processAssistantMessage({
     if (!res || !res.ok) {
       const errText = res ? await res.text() : 'Timeout';
       const fallback = fallbackProcessMessage(text, { now, tzOffsetMinutes, pendingReminders });
+      if (fallback.needsApiKeyHint) {
+        return {
+          action: 'chat',
+          reply: 'দুঃখিত, এই মুহূর্তে নেটওয়ার্ক বা সার্ভারের চাপে উত্তরটি আনতে একটু সমস্যা হয়েছে। দয়া করে আবার বলো তো!',
+          provider: 'local-fallback',
+          aiError: `Gemini API error (${res?.status || 'timeout'}): ${errText.slice(0, 200)}`
+        };
+      }
       return {
         ...fallback,
         provider: 'local-fallback',
@@ -222,6 +246,14 @@ export async function processAssistantMessage({
     };
   } catch (err) {
     const fallback = fallbackProcessMessage(text, { now, tzOffsetMinutes, pendingReminders });
+    if (fallback.needsApiKeyHint) {
+      return {
+        action: 'chat',
+        reply: 'দুঃখিত, একটু টেকনিক্যাল সমস্যা হয়েছে। কথাটা আবার বলবে?',
+        provider: 'local-fallback',
+        aiError: err.message
+      };
+    }
     return {
       ...fallback,
       provider: 'local-fallback',
