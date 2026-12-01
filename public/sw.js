@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sathi-assistant-v5';
+const CACHE_NAME = 'sathi-assistant-v7';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json'];
 
 self.addEventListener('install', (event) => {

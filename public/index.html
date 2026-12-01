@@ -2,7 +2,7 @@
 <html lang="bn">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#4f46e5" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -10,6 +10,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+Da+2:wght@400;600;700&family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&family=Noto+Serif:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -124,6 +127,15 @@
           মেয়ে কণ্ঠ (স্থায়ী কণ্ঠ)
           <select id="voiceNameSelect">
             <option value="Leda">Leda — ১৮ বছরের মিষ্টি ও প্রাণবন্ত মেয়ে কণ্ঠ</option>
+          </select>
+        </label>
+        <label>
+          অ্যাপের বাংলা ফন্ট
+          <select id="fontFamilySelect">
+            <option value="'Noto Serif Bengali', 'Noto Serif', serif">Noto Serif বাংলা (ডিফল্ট)</option>
+            <option value="'Noto Sans Bengali', sans-serif">Noto Sans বাংলা</option>
+            <option value="'Hind Siliguri', sans-serif">Hind Siliguri</option>
+            <option value="'Baloo Da 2', sans-serif">Baloo Da 2</option>
           </select>
         </label>
         <label class="checkbox-row">

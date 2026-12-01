@@ -21,6 +21,7 @@ const settingsForm = document.getElementById('settingsForm');
 const geminiKeyInput = document.getElementById('geminiKeyInput');
 const voiceLangSelect = document.getElementById('voiceLangSelect');
 const voiceNameSelect = document.getElementById('voiceNameSelect');
+const fontFamilySelect = document.getElementById('fontFamilySelect');
 const autoSpeakCheck = document.getElementById('autoSpeakCheck');
 const ntfyInput = document.getElementById('ntfyInput');
 const tgTokenInput = document.getElementById('tgTokenInput');
@@ -35,17 +36,25 @@ let currentAudio = null;
 let currentAudioUrl = null;
 let speechResolve = null;
 
+const DEFAULT_FONT = "'Noto Serif Bengali', 'Noto Serif', serif";
+
 const state = {
   history: JSON.parse(localStorage.getItem('sathi_history') || '[]'),
   geminiApiKey: localStorage.getItem('sathi_gemini_key') || '',
   voiceLang: localStorage.getItem('sathi_voice_lang') || 'bn-BD',
   voiceName: 'Leda',
+  fontFamily: localStorage.getItem('sathi_font_family') || DEFAULT_FONT,
   autoSpeak: localStorage.getItem('sathi_auto_speak') !== 'false',
   reminders: JSON.parse(localStorage.getItem('sathi_reminders_cache') || '[]'),
   liveCallActive: false,
   liveBusy: false,
   isListening: false
 };
+
+function applyFontFamily(font) {
+  document.documentElement.style.setProperty('--font-family', font || DEFAULT_FONT);
+}
+applyFontFamily(state.fontFamily);
 
 function saveRemindersCache() {
   localStorage.setItem('sathi_reminders_cache', JSON.stringify(state.reminders));
@@ -653,6 +662,7 @@ document.getElementById('settingsBtn').addEventListener('click', async () => {
   geminiKeyInput.value = state.geminiApiKey;
   voiceLangSelect.value = state.voiceLang;
   voiceNameSelect.value = state.voiceName;
+  if (fontFamilySelect) fontFamilySelect.value = state.fontFamily;
   autoSpeakCheck.checked = state.autoSpeak;
   try {
     const s = await (await fetch('/api/settings')).json();
@@ -672,11 +682,14 @@ settingsForm.addEventListener('submit', async (e) => {
   state.geminiApiKey = geminiKeyInput.value.trim();
   state.voiceLang = voiceLangSelect.value;
   state.voiceName = voiceNameSelect.value;
+  if (fontFamilySelect) state.fontFamily = fontFamilySelect.value;
   state.autoSpeak = autoSpeakCheck.checked;
   localStorage.setItem('sathi_gemini_key', state.geminiApiKey);
   localStorage.setItem('sathi_voice_lang', state.voiceLang);
   localStorage.setItem('sathi_voice_name', state.voiceName);
+  localStorage.setItem('sathi_font_family', state.fontFamily);
   localStorage.setItem('sathi_auto_speak', String(state.autoSpeak));
+  applyFontFamily(state.fontFamily);
 
   const payload = {
     ntfyTopic: ntfyInput.value.trim(),

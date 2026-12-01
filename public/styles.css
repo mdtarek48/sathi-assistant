@@ -1,4 +1,5 @@
 :root {
+  --font-family: 'Noto Serif Bengali', 'Noto Serif', serif;
   --bg: #090e1a;
   --surface: #121a2d;
   --surface-2: #1a2540;
@@ -16,15 +17,22 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  overscroll-behavior-y: contain;
 }
 
 body {
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-family);
   background: radial-gradient(circle at top, #17203a, var(--bg) 60%);
   color: var(--text);
   height: 100dvh;
   display: flex;
   justify-content: center;
+  overflow: hidden;
 }
 
 .app-shell {
@@ -33,7 +41,7 @@ body {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: rgba(11, 17, 32, 0.85);
+  background: rgba(11, 17, 32, 0.9);
   border-inline: 1px solid var(--border);
 }
 
@@ -41,8 +49,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  background: rgba(18, 26, 45, 0.92);
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+  background: rgba(18, 26, 45, 0.94);
   border-bottom: 1px solid var(--border);
 }
 
@@ -294,29 +303,32 @@ body {
 
 .composer {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
 
 .composer input {
   flex: 1;
+  min-width: 0;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 22px;
-  padding: 10px 14px;
-  font-size: 0.95rem;
+  border-radius: 24px;
+  padding: 11px 15px;
+  font-size: 16px;
   outline: none;
 }
 
 .mic-btn, .send-btn {
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
   border-radius: 50%;
   border: none;
-  font-size: 1.15rem;
+  font-size: 1.2rem;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -531,4 +543,49 @@ body {
 .alarm-text {
   margin: 12px 0 18px;
   font-size: 1.05rem;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 600px) {
+  .app-shell {
+    max-width: 100%;
+    border-inline: none;
+  }
+
+  .brand h1 {
+    font-size: 0.95rem;
+  }
+
+  .avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 1rem;
+  }
+
+  .live-pill-btn {
+    padding: 7px 10px;
+    font-size: 0.78rem;
+  }
+
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .msg {
+    max-width: 90%;
+    font-size: 1rem;
+    padding: 11px 14px;
+  }
+
+  .manual-form input,
+  .settings-form input,
+  .settings-form select {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .manual-row {
+    flex-direction: column;
+  }
 }
