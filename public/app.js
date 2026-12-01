@@ -238,10 +238,28 @@ async function triggerAlarmAlert(reminder) {
   await fallbackBrowserSpeak('তোমার একটা কাজ আছে');
 }
 
+function formatRichText(text) {
+  const escaped = String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return escaped
+    .replace(/^###\s+(.+)$/gm, '<strong>$1</strong>')
+    .replace(/^##\s+(.+)$/gm, '<strong>$1</strong>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/^\*\s+/gm, '• ');
+}
+
 function appendMessage(role, text, meta = '') {
   const wrap = document.createElement('div');
   wrap.className = `msg ${role}`;
-  wrap.textContent = text;
+  if (role === 'assistant') {
+    const bodyEl = document.createElement('div');
+    bodyEl.innerHTML = formatRichText(text);
+    wrap.appendChild(bodyEl);
+  } else {
+    wrap.textContent = text;
+  }
   let speakBtn = null;
 
   if (role === 'assistant') {
@@ -414,6 +432,7 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
         history: state.history.slice(-8),
         apiKey: state.geminiApiKey,
         tzOffsetMinutes,
+        fromLive: Boolean(fromLive),
         withAudio: Boolean(fromLive || state.autoSpeak)
       })
     });
@@ -449,7 +468,7 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
       if (state.liveCallActive) {
         setTimeout(() => startLiveListening(), 200);
       }
-    } else if (state.autoSpeak) {
+    } else if (state.autoSpeak && (data.audioBase64 || data.reply.length <= 360)) {
       playReply();
     }
   } catch {

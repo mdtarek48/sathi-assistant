@@ -200,7 +200,7 @@ app.post('/api/tts', async (req, res) => {
 });
 
 app.post('/api/chat', async (req, res) => {
-  const { text, history, apiKey, tzOffsetMinutes, withAudio } = req.body || {};
+  const { text, history, apiKey, tzOffsetMinutes, withAudio, fromLive } = req.body || {};
   if (!text || !String(text).trim()) {
     return res.status(400).json({ error: 'Message text is required' });
   }
@@ -214,7 +214,8 @@ app.post('/api/chat', async (req, res) => {
     history,
     apiKey: effectiveKey,
     tzOffsetMinutes: typeof tzOffsetMinutes === 'number' ? tzOffsetMinutes : 360,
-    pendingReminders: pending
+    pendingReminders: pending,
+    liveMode: Boolean(fromLive)
   });
 
   let createdReminder = null;
@@ -244,7 +245,9 @@ app.post('/api/chat', async (req, res) => {
 
   let audioBase64 = null;
   let audioMimeType = null;
-  if (withAudio && result.reply && effectiveKey) {
+  // Return inline TTS for live voice calls or concise auto-speak replies; long detailed answers return immediately
+  const shouldInlineAudio = withAudio && result.reply && effectiveKey && (fromLive || result.reply.length <= 360);
+  if (shouldInlineAudio) {
     const audio = await synthesizeFemaleVoice({
       text: result.reply,
       apiKey: effectiveKey,

@@ -10,7 +10,7 @@ function formatOffsetISO(now, tzOffsetMinutes) {
   return `${iso}${sign}${oh}:${om}`;
 }
 
-async function callGeminiModel(model, apiKey, payload, timeoutMs = 10000) {
+async function callGeminiModel(model, apiKey, payload, timeoutMs = 20000) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -26,22 +26,43 @@ async function callGeminiModel(model, apiKey, payload, timeoutMs = 10000) {
   }
 }
 
-function parseJsonResponse(rawText) {
-  const cleaned = String(rawText || '')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    // Recover gracefully if model returned plain text or unescaped newlines
-    const replyMatch = cleaned.match(/"reply"\s*:\s*"([\s\S]*?)"\s*(?:,|\})/);
-    if (replyMatch) {
-      return { action: 'chat', reply: replyMatch[1].replace(/\\n/g, '\n') };
+function parseAssistantOutput(rawText) {
+  const text = String(rawText || '').trim();
+  const actionMatch = text.match(/<ACTION>\s*([\s\S]*?)\s*<\/ACTION>/i);
+  let reply = text.replace(/<ACTION>[\s\S]*?<\/ACTION>/gi, '').trim();
+  let actionData = { action: 'chat', reminder: null, cancelQuery: null };
+
+  if (actionMatch) {
+    try {
+      const parsed = JSON.parse(actionMatch[1]);
+      actionData = {
+        action: parsed.action || 'chat',
+        reminder: parsed.reminder || null,
+        cancelQuery: parsed.cancelQuery || null
+      };
+    } catch {
+      // keep default chat action if tag JSON was malformed
     }
-    return { action: 'chat', reply: cleaned };
+  } else if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed.reply) {
+        reply = parsed.reply;
+        actionData = {
+          action: parsed.action || 'chat',
+          reminder: parsed.reminder || null,
+          cancelQuery: parsed.cancelQuery || null
+        };
+      }
+    } catch {
+      // treat as plain text
+    }
   }
+
+  return {
+    reply: reply || 'জি, বলুন! আমি শুনছি।',
+    ...actionData
+  };
 }
 
 function pcm16ToWav(pcmBuffer, sampleRate = 24000, channels = 1) {
@@ -72,7 +93,7 @@ function cleanTextForSpeech(text) {
     .replace(/[*_`#>~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 900);
+    .slice(0, 2000);
 }
 
 export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }) {
@@ -81,7 +102,6 @@ export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }
     return null;
   }
 
-  // Always keep a single consistent 18-year-old girl voice ('Leda')
   const fixedVoice = voiceName === 'Leda' ? 'Leda' : 'Leda';
 
   const payload = {
@@ -105,11 +125,10 @@ export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }
     }
   };
 
-  // Use the fastest consistent TTS model first; retry once on same model before fallback
   const ttsAttempts = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
   for (const model of ttsAttempts) {
     try {
-      const res = await callGeminiModel(model, apiKey.trim(), payload, 12000);
+      const res = await callGeminiModel(model, apiKey.trim(), payload, 15000);
       if (!res.ok) continue;
       const data = await res.json();
       const inline = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData;
@@ -141,6 +160,7 @@ export async function processAssistantMessage({
   apiKey,
   tzOffsetMinutes = 360,
   pendingReminders = [],
+  liveMode = false,
   now = new Date()
 }) {
   if (!apiKey || !apiKey.trim()) {
@@ -156,19 +176,28 @@ export async function processAssistantMessage({
     : '(none)';
 
   const systemInstruction = [
-    'তুমি "সাথী" — ১৮ বছর বয়সী একজন মিষ্টি, প্রাণবন্ত, বুদ্ধিমান ও আন্তরিক বাংলাভাষী মেয়ে পার্সোনাল অ্যাসিস্ট্যান্ট।',
-    'তুমি সবসময় সহজ, সুন্দর ও স্বাভাবিক বাংলায় কথা বলবে (ব্যবহারকারী স্পষ্টভাবে ইংরেজি না চাইলে সব উত্তর বাংলায় দেবে)।',
-    `বর্তমান স্থানীয় সময়: ${localNowISO} (UTC offset: ${tzOffsetMinutes} minutes).`,
-    `আসন্ন রিমাইন্ডার:\n${pendingSummary}`,
-    'নির্দেশনা:',
-    '1. যেকোনো প্রশ্নে সাথে সাথে, নির্ভুল ও মিষ্টি ভঙ্গিতে বাংলায় উত্তর দাও (action="chat")। উত্তর হবে স্পষ্ট ও কথা বলার উপযোগী (সাধারণত ১-৩ সুন্দর বাক্য; বিস্তারিত চাইলে তবেই বড় করবে)।',
-    '2. কোনো কাজের কথা মনে করিয়ে দিতে বললে action="create_reminder" সেট করো, সঠিক ভবিষ্যৎ ISO-8601 সময় (টাইমজোন অফসেটসহ) reminder.dueAtISO-তে দাও, কাজের নাম reminder.title-এ রাখো এবং বাংলায় নিশ্চিত করো।',
-    '3. রিমাইন্ডার দেখতে চাইলে action="list_reminders", বাতিল করতে বললে action="cancel_reminder" + cancelQuery দাও।',
-    '4. শুধু বৈধ JSON উত্তর দাও:',
-    '{"action":"chat|create_reminder|list_reminders|cancel_reminder","reply":"string","reminder":{"title":"string","dueAtISO":"string"}|null,"cancelQuery":"string"|null}'
+    'তুমি "সাথী" — ১৮ বছর বয়সী একজন বুদ্ধিমান, সৎ, মিষ্টি ও বিশ্বস্ত বাংলাভাষী মেয়ে পার্সোনাল অ্যাসিস্ট্যান্ট।',
+    'তুমি সবসময় পরিষ্কার, প্রাকৃতিক ও শুদ্ধ বাংলায় কথা বলবে (ব্যবহারকারী ইংরেজিতে চাইলে কেবল তখনই ইংরেজি দেবে)।',
+    `বর্তমান স্থানীয় তারিখ ও সময়: ${localNowISO} (UTC offset: ${tzOffsetMinutes} minutes).`,
+    `আসন্ন রিমাইন্ডার তালিকা:\n${pendingSummary}`,
+    '',
+    'তথ্য ও উত্তরের কঠোর নিয়ম:',
+    '1. সবসময় সত্য, নির্ভুল ও নির্ভরযোগ্য তথ্য দেবে। কোনো তথ্য না জানলে বা বানিয়ে বলতে হলে কখনোই ভুল তথ্য দেবে না।',
+    '2. রিয়েল-টাইম লাইভ তথ্য (যেমন আজকের সোনার দাম, আজকের আবহাওয়া, লাইভ খেলার স্কোর বা সাম্প্রতিক ব্রেকিং নিউজ) তোমার কাছে সরাসরি না থাকলে স্পষ্টভাবে জানাবে যে লাইভ ইন্টারনেট ডেটা ছাড়া এই মুহূর্তের সঠিক সংখ্যাটি তুমি নিশ্চিত বলতে পারছো না।',
+    '3. ব্যবহারকারী যখন কোনো বিষয়ে বিস্তারিত জানতে চাইবে (যেমন "বিস্তারিত বলো", "ভালো করে বুঝিয়ে দাও", "তালিকা দাও", "কীভাবে", "কেন") — তখন কখনো উত্তর সংক্ষিপ্ত করবে না! সুন্দর পয়েন্ট, ধাপ বা তালিকা আকারে পূর্ণাঙ্গ ও বিস্তারিত উত্তর দেবে।',
+    liveMode
+      ? '4. এখন ব্যবহারকারী লাইভ ভয়েস কলে আছে: তাই উত্তর যেন স্বাভাবিক ও স্পষ্ট হয় (সাধারণ কথা ২-৪ বাক্যে বলবে, তবে বিস্তারিত চাইলে সম্পূর্ণ বলবে)।'
+      : '4. সাধারণ প্রশ্ন বা কুশল বিনিময়ে স্পষ্ট ও গুছিয়ে উত্তর দেবে; আর ব্যাখ্যা বা বিস্তারিত চাইলে পরিপূর্ণ বিস্তারিত লিখবে।',
+    '',
+    'রিমাইন্ডার অ্যাকশন নিয়ম:',
+    '- যদি ব্যবহারকারী কোনো সময়ে বা কিছুক্ষণ পর রিমাইন্ডার সেট করতে বলে (যেমন "রাত ১০টায় কাজ আছে মনে করিয়ে দিও", "৩০ মিনিট পর ওষুধ খাব"), তাহলে বাংলায় সুন্দর কনফার্মেশন মেসেজ লিখে সবশেষে ঠিক এই ফরম্যাটে ট্যাগ যোগ করবে:',
+    '  <ACTION>{"action":"create_reminder","reminder":{"title":"কাজের সংক্ষিপ্ত নাম","dueAtISO":"ISO-8601-with-offset"}}</ACTION>',
+    '- যদি রিমাইন্ডারের তালিকা দেখতে চায়, তাহলে তালিকা লিখে শেষে যোগ করবে: <ACTION>{"action":"list_reminders"}</ACTION>',
+    '- যদি কোনো রিমাইন্ডার বাতিল করতে বলে, তাহলে বাংলায় জানিয়ে শেষে যোগ করবে: <ACTION>{"action":"cancel_reminder","cancelQuery":"কাজের কীওয়ার্ড"}</ACTION>',
+    '- সাধারণ প্রশ্নোত্তর বা চ্যাটে কোনো <ACTION> ট্যাগ দেওয়ার দরকার নেই — সরাসরি পরিপূর্ণ বাংলা উত্তর লিখবে।'
   ].join('\n');
 
-  const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
+  const recentHistory = Array.isArray(history) ? history.slice(-10) : [];
   const contents = [
     ...recentHistory.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
@@ -186,29 +215,28 @@ export async function processAssistantMessage({
     },
     contents,
     generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.5
+      temperature: 0.25,
+      maxOutputTokens: 2048
     }
   };
 
   try {
-    // Fastest reliable models first (~1s response time)
+    // Full Gemini 3 Flash first for high factual accuracy & detailed Bengali answers
     const models = [
-      'gemini-flash-lite-latest',
+      'gemini-3-flash-preview',
       'gemini-3.5-flash-lite',
-      'gemini-3.5-flash',
-      'gemini-3.7-flash',
-      'gemini-3.8-flash'
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite'
     ];
     let res = null;
     for (const model of models) {
       try {
-        res = await callGeminiModel(model, apiKey.trim(), payload, 12000);
+        res = await callGeminiModel(model, apiKey.trim(), payload, 20000);
         if (res.ok) break;
         if (res.status !== 404 && res.status !== 503 && res.status !== 429) break;
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise((r) => setTimeout(r, 300));
       } catch {
-        // timeout/network -> try next fast model
+        // timeout/network -> try next model
       }
     }
 
@@ -218,7 +246,7 @@ export async function processAssistantMessage({
       if (fallback.needsApiKeyHint) {
         return {
           action: 'chat',
-          reply: 'দুঃখিত, এই মুহূর্তে নেটওয়ার্ক বা সার্ভারের চাপে উত্তরটি আনতে একটু সমস্যা হয়েছে। দয়া করে আবার বলো তো!',
+          reply: 'দুঃখিত, নেটওয়ার্ক বা সার্ভারের চাপে উত্তরটি আনতে একটু সমস্যা হয়েছে। অনুগ্রহ করে আরেকবার জিজ্ঞেস করো।',
           provider: 'local-fallback',
           aiError: `Gemini API error (${res?.status || 'timeout'}): ${errText.slice(0, 200)}`
         };
@@ -231,15 +259,15 @@ export async function processAssistantMessage({
     }
 
     const data = await res.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
+    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+    if (!rawText.trim()) {
       throw new Error('Empty Gemini response');
     }
 
-    const parsed = parseJsonResponse(rawText);
+    const parsed = parseAssistantOutput(rawText);
     return {
       action: parsed.action || 'chat',
-      reply: parsed.reply || 'জি, বলুন! আমি শুনছি।',
+      reply: parsed.reply,
       reminder: parsed.reminder || null,
       cancelQuery: parsed.cancelQuery || null,
       provider: 'gemini'
