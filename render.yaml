@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: sathi-personal-assistant
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: NTFY_TOPIC
+        sync: false

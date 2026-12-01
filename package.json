@@ -1,0 +1,17 @@
+{
+  "name": "personal-assistant-pwa",
+  "version": "1.0.0",
+  "description": "Personal AI Assistant & Online Reminder Mobile PWA (Bengali + English)",
+  "main": "server/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node tests/parser.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "web-push": "^3.6.7"
+  }
+}

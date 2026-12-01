@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>সাথী — পার্সোনাল অ্যাসিস্ট্যান্ট</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <div class="avatar">সা</div>
+        <div>
+          <h1>সাথী অ্যাসিস্ট্যান্ট</h1>
+          <span id="statusBadge" class="status-badge">অনলাইন • প্রস্তুত</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="liveCallBtn" class="live-pill-btn" title="লাইভ ভয়েস কল শুরু করুন">📞 লাইভ কথা</button>
+        <button id="installBtn" class="icon-btn hidden" title="ফোনে ইনস্টল করুন">📲</button>
+        <button id="pushBtn" class="icon-btn" title="অনলাইন রিমাইন্ডার চালু করুন">🔔</button>
+        <button id="settingsBtn" class="icon-btn" title="সেটিংস">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tab-bar">
+      <button class="tab-btn active" data-tab="chat">💬 চ্যাট ও প্রশ্ন</button>
+      <button class="tab-btn" data-tab="reminders">⏰ রিমাইন্ডার <span id="reminderCount" class="pill">0</span></button>
+    </nav>
+
+    <!-- Chat Tab -->
+    <main id="chatTab" class="tab-panel active">
+      <div id="quickChips" class="quick-chips">
+        <button class="chip" data-text="আজ রাত ১০টায় আমার একটা গুরুত্বপূর্ণ কাজ আছে, মনে করিয়ে দিও">⏰ রাত ১০টায় কাজের রিমাইন্ডার</button>
+        <button class="chip" data-text="৩০ মিনিট পর পানি খাওয়ার কথা মনে করিয়ে দিও">💧 ৩০ মিনিট পর রিমাইন্ডার</button>
+        <button class="chip" data-text="আমার কী কী কাজ আছে?">📋 রিমাইন্ডার তালিকা</button>
+        <button class="chip" data-text="আজকের দিনটা কীভাবে প্রোডাক্টিভভাবে কাটাবো সংক্ষেপে বলো">💡 প্রশ্ন করুন</button>
+      </div>
+
+      <div id="messages" class="messages"></div>
+
+      <form id="chatForm" class="composer">
+        <button type="button" id="micBtn" class="mic-btn" title="মুখে বলুন">🎤</button>
+        <input
+          id="chatInput"
+          type="text"
+          placeholder="প্রশ্ন লিখুন বা রিমাইন্ডার বলুন..."
+          autocomplete="off"
+        />
+        <button type="submit" id="sendBtn" class="send-btn" title="পাঠান">➤</button>
+      </form>
+    </main>
+
+    <!-- Reminders Tab -->
+    <main id="remindersTab" class="tab-panel">
+      <form id="manualReminderForm" class="manual-form">
+        <h3>নতুন রিমাইন্ডার যোগ করুন</h3>
+        <input id="manualTitle" type="text" placeholder="কাজের নাম (যেমন: গুরুত্বপূর্ণ মিটিং)" required />
+        <div class="manual-row">
+          <input id="manualTime" type="datetime-local" required />
+          <button type="submit" class="primary-btn">সেভ করুন</button>
+        </div>
+      </form>
+      <div id="remindersList" class="reminders-list"></div>
+    </main>
+  </div>
+
+  <!-- Live Voice Call Overlay -->
+  <div id="liveModal" class="modal hidden">
+    <div class="modal-card live-card">
+      <div class="live-badge">🔴 লাইভ ভয়েস কল</div>
+      <div id="liveOrb" class="live-orb">🎙️</div>
+      <h2 id="liveStatusText">শুনছি... কথা বলুন</h2>
+      <p id="liveSubtitle" class="live-subtitle">আপনি বাংলায় যেকোনো প্রশ্ন করতে পারেন বা রিমাইন্ডার বলতে পারেন</p>
+      <div class="live-controls">
+        <button type="button" id="interruptLiveBtn" class="secondary-btn">✋ কথা থামান</button>
+        <button type="button" id="endLiveBtn" class="danger-btn">📞 কল কাটুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alarm Alert Modal -->
+  <div id="alarmModal" class="modal hidden">
+    <div class="modal-card alarm-card">
+      <div class="alarm-pulse">⏰</div>
+      <h2>রিমাইন্ডার!</h2>
+      <p id="alarmText" class="alarm-text"></p>
+      <div class="modal-actions">
+        <button id="snoozeAlarmBtn" class="secondary-btn">১০ মিনিট Snooze</button>
+        <button id="dismissAlarmBtn" class="primary-btn">বুঝেছি</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>⚙️ অ্যাসিস্ট্যান্ট সেটিংস</h2>
+        <button id="closeSettingsBtn" class="icon-btn">✕</button>
+      </div>
+      <form id="settingsForm" class="settings-form">
+        <label>
+          Google Gemini API Key (ফ্রি AI উত্তর ও স্মার্ট বোঝার জন্য)
+          <input id="geminiKeyInput" type="password" placeholder="AIza..." />
+        </label>
+        <label>
+          ভয়েস ভাষা (Speech Input)
+          <select id="voiceLangSelect">
+            <option value="bn-BD">বাংলা (bn-BD)</option>
+            <option value="en-US">English (en-US)</option>
+          </select>
+        </label>
+        <label>
+          মেয়ে কণ্ঠ (স্থায়ী কণ্ঠ)
+          <select id="voiceNameSelect">
+            <option value="Leda">Leda — ১৮ বছরের মিষ্টি ও প্রাণবন্ত মেয়ে কণ্ঠ</option>
+          </select>
+        </label>
+        <label class="checkbox-row">
+          <input id="autoSpeakCheck" type="checkbox" checked />
+          <span>উত্তর ভয়েসে পড়ে শোনাও (Auto-Speak)</span>
+        </label>
+        <hr />
+        <label>
+          ntfy.sh টপিক নাম (ঐচ্ছিক — ফোনে অনলাইন Push অ্যালার্ম)
+          <input id="ntfyInput" type="text" placeholder="যেমন: sathi-alamin-9988" />
+          <small>ফোনে ফ্রি <b>ntfy</b> অ্যাপ ইনস্টল করে একই টপিকে সাবস্ক্রাইব করলে ব্রাউজার বন্ধ থাকলেও অনলাইন অ্যালার্ম পাবেন।</small>
+        </label>
+        <label>
+          Telegram Bot Token (ঐচ্ছিক)
+          <input id="tgTokenInput" type="password" placeholder="123456:ABC..." />
+        </label>
+        <label>
+          Telegram Chat ID (ঐচ্ছিক)
+          <input id="tgChatInput" type="text" placeholder="যেমন: 987654321" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="testNotifBtn" class="secondary-btn">🔔 টেস্ট অ্যালার্ম</button>
+          <button type="submit" class="primary-btn">সেভ করুন</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
