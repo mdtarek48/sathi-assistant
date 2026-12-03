@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: sathi-personal-assistant
+    name: shathi-assistant
     env: node
     plan: free
     buildCommand: npm install

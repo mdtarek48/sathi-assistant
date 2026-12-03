@@ -48,7 +48,7 @@ async function searchWikipedia(lang, query) {
   const url =
     `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search` +
     `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&exchars=900&format=json`;
-  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'SathiAssistant/1.0' } });
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'ShathiAssistant/1.0' } });
   if (!res.ok) return [];
   const data = await res.json();
   const pages = Object.values(data?.query?.pages || {});

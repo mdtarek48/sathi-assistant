@@ -288,5 +288,5 @@ app.post('/api/test-notification', async (_req, res) => {
 
 const PORT = Number(process.env.PORT || 3000);
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Sathi Assistant server running at http://localhost:${PORT}`);
+  console.log(`Shathi Assistant server running at http://localhost:${PORT}`);
 });

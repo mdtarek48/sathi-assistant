@@ -1,5 +1,5 @@
 {
-  "name": "personal-assistant-pwa",
+  "name": "shathi-assistant",
   "version": "1.0.0",
   "description": "Personal AI Assistant & Online Reminder Mobile PWA (Bengali + English)",
   "main": "server/index.js",

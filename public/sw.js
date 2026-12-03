@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sathi-assistant-v10';
+const CACHE_NAME = 'shathi-assistant-v11';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -28,7 +28,7 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'রিমাইন্ডার — সাথী অ্যাসিস্ট্যান্ট',
+    title: 'রিমাইন্ডার — Shathi Assistant',
     body: 'আপনার নির্ধারিত কাজের সময় হয়েছে!',
     url: '/'
   };

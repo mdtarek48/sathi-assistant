@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "সাথী — পার্সোনাল অ্যাসিস্ট্যান্ট",
-  "short_name": "সাথী AI",
+  "name": "Shathi Assistant",
+  "short_name": "Shathi Assistant",
   "description": "আপনার পার্সোনাল ভয়েস ও চ্যাট অ্যাসিস্ট্যান্ট এবং অনলাইন রিমাইন্ডার অ্যাপ",
   "lang": "bn",
   "dir": "ltr",
