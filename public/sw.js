@@ -1,9 +1,11 @@
-const CACHE_NAME = 'shathi-assistant-v11';
-const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png'];
+const CACHE_NAME = 'shathi-assistant-v12';
+const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(ASSETS.map((url) => cache.add(url)))
+    )
   );
   self.skipWaiting();
 });
@@ -17,12 +19,93 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+async function fetchWithTimeout(request, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(request, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function isValidAssetResponse(request, res) {
+  if (!res || !res.ok) return false;
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const url = new URL(request.url);
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    if (!ct.includes('text/html')) return false;
+    const text = await res.clone().text();
+    // Guard against Render/proxy waking or error interstitial pages overwriting our app shell
+    return text.includes('Shathi Assistant') && text.includes('chatForm');
+  }
+  // Static JS/CSS/JSON/icon files should never be replaced by an HTML error page
+  if (ct.includes('text/html')) return false;
+  return true;
+}
+
+async function revalidateInBackground(request) {
+  try {
+    const res = await fetchWithTimeout(request, 6000);
+    if (await isValidAssetResponse(request, res)) {
+      const cache = await caches.open(CACHE_NAME);
+      const cacheKey = request.mode === 'navigate' ? '/' : request;
+      await cache.put(cacheKey, res.clone());
+    }
+  } catch {
+    // Ignore background update errors while server is sleeping/offline
+  }
+}
+
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
+
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      (async () => {
+        const cached = (await caches.match('/')) || (await caches.match('/index.html'));
+        if (cached) {
+          event.waitUntil(revalidateInBackground(request));
+          return cached;
+        }
+        try {
+          const res = await fetchWithTimeout(request, 10000);
+          if (await isValidAssetResponse(request, res)) {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put('/', res.clone());
+          }
+          return res;
+        } catch {
+          return new Response('অফলাইন মোড — অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+          });
+        }
+      })()
+    );
+    return;
+  }
+
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    (async () => {
+      const cached = await caches.match(request, { ignoreSearch: true });
+      if (cached) {
+        event.waitUntil(revalidateInBackground(request));
+        return cached;
+      }
+      const res = await fetch(request);
+      if (await isValidAssetResponse(request, res)) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, res.clone());
+      }
+      return res;
+    })()
   );
 });
 

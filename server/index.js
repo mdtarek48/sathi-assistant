@@ -48,6 +48,11 @@ const initialDb = loadDb();
 configureWebPush(initialDb.vapidKeys);
 startReminderScheduler();
 
+app.get('/api/ping', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, ts: Date.now() });
+});
+
 app.get('/api/health', (_req, res) => {
   const db = loadDb();
   res.json({
@@ -245,8 +250,8 @@ app.post('/api/chat', async (req, res) => {
 
   let audioBase64 = null;
   let audioMimeType = null;
-  // Return inline TTS for live voice calls or concise auto-speak replies; long detailed answers return immediately
-  const shouldInlineAudio = withAudio && result.reply && effectiveKey && (fromLive || result.reply.length <= 360);
+  // Return inline TTS only for live voice calls so normal chat text appears immediately
+  const shouldInlineAudio = withAudio && fromLive && result.reply && effectiveKey;
   if (shouldInlineAudio) {
     const audio = await synthesizeFemaleVoice({
       text: result.reply,

@@ -126,10 +126,10 @@ export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }
     }
   };
 
-  const ttsAttempts = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  const ttsAttempts = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-tts'];
   for (const model of ttsAttempts) {
     try {
-      const res = await callGeminiModel(model, apiKey.trim(), payload, 15000);
+      const res = await callGeminiModel(model, apiKey.trim(), payload, 10000);
       if (!res.ok) continue;
       const data = await res.json();
       const inline = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData;
@@ -177,14 +177,15 @@ export async function processAssistantMessage({
     : '(none)';
 
   const web = await runLiveWebSearch(text);
+  const useGoogleSearch = web.intent ? web.intent.needsSearch : true;
   const webContext = web.searched
     ? [
-        'লাইভ ওয়েব সার্চ ফলাফল (এই মুহূর্তে ইন্টারনেট থেকে সংগৃহীত):',
+        'লাইভ ওয়েব ও নিউজ ফিড ফলাফল (এই মুহূর্তে ইন্টারনেট থেকে সংগৃহীত):',
         ...web.results.map(
-          (r, i) => `[${i + 1}] (${r.source}) ${r.title}\n${r.snippet}`
+          (r, i) => `[${i + 1}] (${r.source}) ${r.title}${r.snippet ? `\n${r.snippet}` : ''}`
         )
       ].join('\n\n')
-    : '(কোনো লাইভ ওয়েব সার্চ ফলাফল পাওয়া যায়নি)';
+    : '(লাইভ RSS/API ফিডে সরাসরি ফলাফল কম পাওয়া গেছে — প্রয়োজনে Google Search টুল ব্যবহার করে যাচাই করো)';
 
   const systemInstruction = [
     'তুমি "সাথী" — ১৮ বছর বয়সী একজন বুদ্ধিমান, সৎ, মিষ্টি ও বিশ্বস্ত বাংলাভাষী মেয়ে পার্সোনাল অ্যাসিস্ট্যান্ট।',
@@ -194,14 +195,15 @@ export async function processAssistantMessage({
     '',
     webContext,
     '',
-    'তথ্য ও উত্তরের কঠোর নিয়ম:',
-    '1. উপরে লাইভ ওয়েব সার্চ ফলাফল দেওয়া থাকলে অবশ্যই সেগুলো ভালোভাবে যাচাই করে সেই প্রকৃত তথ্যের ভিত্তিতে নির্ভুল ও বিস্তারিত উত্তর দেবে।',
-    '2. লাইভ তথ্যে (যেমন আবহাওয়া, ডলার/মুদ্রার রেট, সাম্প্রতিক সংবাদ, সংখ্যা) সার্চের সঠিক তথ্য ব্যবহার করবে এবং কখনোই নিজের থেকে সংখ্যা বানিয়ে ভুল তথ্য দেবে না।',
-    '3. সার্চ ফলাফলে যদি উত্তর না থাকে তবে তোমার যাচাইকৃত জ্ঞান ব্যবহার করবে; আর একেবারেই নিশ্চিত না হলে সৎভাবে জানাবে যে সঠিক তথ্যটি এখন পাওয়া যায়নি।',
-    '4. ব্যবহারকারী যখন কোনো বিষয়ে বিস্তারিত জানতে চাইবে (যেমন "বিস্তারিত বলো", "ভালো করে বুঝিয়ে দাও", "তালিকা দাও", "কীভাবে", "কেন") — তখন কখনো উত্তর সংক্ষিপ্ত করবে না! সুন্দর পয়েন্ট, ধাপ বা তালিকা আকারে পূর্ণাঙ্গ ও বিস্তারিত উত্তর দেবে।',
+    'তথ্য ও উত্তরের কঠোর নির্ভুলতা নিয়ম (Zero Hallucination):',
+    '1. সাম্প্রতিক খবর, আজকের ঘটনা, খেলার স্কোর, সোনা/শেয়ার/বাজারদর, ডলার রেট, আবহাওয়া, পদবি/ক্ষমতা বা পরিসংখ্যানের মতো পরিবর্তনশীল তথ্যের ক্ষেত্রে **শুধুমাত্র** উপরের লাইভ ফিড অথবা তোমার Google Search টুল থেকে পাওয়া যাচাইকৃত তথ্যের ভিত্তিতেই উত্তর দেবে।',
+    '2. কখনোই নিজের অনুমান থেকে তারিখ, সংখ্যা, স্কোর, দাম বা খবরের শিরোনাম বানাবে না। পুরনো খবরকে কখনো "আজকের খবর" বলে চালাবে না — প্রতিটি খবরের পাশে সূত্র ও সময় (যেমন: কত ঘণ্টা আগে বা তারিখ) উল্লেখ করবে।',
+    '3. ব্যবহারকারী যখন "আজকের খবর", "তাজা খবর" বা "খবর" জানতে চাইবে: প্রথমে দ্রুত মূল শিরোনামগুলো পয়েন্ট আকারে গুছিয়ে দেবে, প্রতিটি খবরের মূল তথ্য ও সূত্র সংক্ষেপে পরিষ্কারভাবে বলবে।',
+    '4. যদি সার্চ বা Google Search টুলে কোনো নির্দিষ্ট তথ্য পাওয়া না যায়, তবে কখনোই ভুল বা আন্দাজে উত্তর দেবে না — বিনয়ের সাথে স্পষ্টভাবে বলবে যে এই মুহূর্তে নির্ভরযোগ্য ও হালনাগাদ তথ্যটি পাওয়া যায়নি।',
+    '5. ব্যবহারকারী যখন কোনো বিষয়ে বিস্তারিত জানতে চাইবে (যেমন "বিস্তারিত বলো", "ভালো করে বুঝিয়ে দাও", "তালিকা দাও", "কীভাবে", "কেন") — তখন সুন্দর পয়েন্ট, ধাপ বা তালিকা আকারে পূর্ণাঙ্গ ও বিস্তারিত উত্তর দেবে।',
     liveMode
-      ? '5. এখন ব্যবহারকারী লাইভ ভয়েস কলে আছে: তাই উত্তর যেন স্বাভাবিক ও স্পষ্ট হয় (সাধারণ কথা ২-৪ বাক্যে বলবে, তবে বিস্তারিত চাইলে সম্পূর্ণ বলবে)।'
-      : '5. সাধারণ প্রশ্নে স্পষ্ট ও গুছিয়ে উত্তর দেবে; আর ব্যাখ্যা বা বিস্তারিত চাইলে পরিপূর্ণ বিস্তারিত লিখবে।',
+      ? '6. এখন ব্যবহারকারী লাইভ ভয়েস কলে আছে: তাই উত্তর যেন স্বাভাবিক ও স্পষ্ট হয় (সাধারণ কথা ২-৪ বাক্যে বলবে, তবে বিস্তারিত চাইলে সম্পূর্ণ বলবে)।'
+      : '6. সাধারণ প্রশ্নে দ্রুত, স্পষ্ট ও গুছিয়ে উত্তর দেবে; আর ব্যাখ্যা বা বিস্তারিত চাইলে পরিপূর্ণ বিস্তারিত লিখবে।',
     '',
     'রিমাইন্ডার অ্যাকশন নিয়ম:',
     '- যদি ব্যবহারকারী কোনো সময়ে বা কিছুক্ষণ পর রিমাইন্ডার সেট করতে বলে (যেমন "রাত ১০টায় কাজ আছে মনে করিয়ে দিও", "৩০ মিনিট পর ওষুধ খাব"), তাহলে বাংলায় সুন্দর কনফার্মেশন মেসেজ লিখে সবশেষে ঠিক এই ফরম্যাটে ট্যাগ যোগ করবে:',
@@ -223,32 +225,39 @@ export async function processAssistantMessage({
     }
   ];
 
-  const payload = {
+  const basePayload = {
     system_instruction: {
       parts: [{ text: systemInstruction }]
     },
     contents,
     generationConfig: {
-      temperature: 0.25,
+      temperature: 0.15,
       maxOutputTokens: 2048
     }
   };
+  const payload = useGoogleSearch
+    ? { ...basePayload, tools: [{ google_search: {} }] }
+    : basePayload;
 
   try {
-    // Full Gemini 3 Flash first for high factual accuracy & detailed Bengali answers
+    // Prioritize accurate models with Google Search grounding + fast fallbacks
     const models = [
       'gemini-3-flash-preview',
+      'gemini-2.5-flash',
       'gemini-3.5-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-3.1-flash-lite'
+      'gemini-flash-latest'
     ];
     let res = null;
     for (const model of models) {
       try {
-        res = await callGeminiModel(model, apiKey.trim(), payload, 20000);
+        res = await callGeminiModel(model, apiKey.trim(), payload, 14000);
+        // If a fallback model rejects google_search tool with 400, retry without tools
+        if (res.status === 400 && useGoogleSearch) {
+          res = await callGeminiModel(model, apiKey.trim(), basePayload, 12000);
+        }
         if (res.ok) break;
         if (res.status !== 404 && res.status !== 503 && res.status !== 429) break;
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 250));
       } catch {
         // timeout/network -> try next model
       }
@@ -273,9 +282,30 @@ export async function processAssistantMessage({
     }
 
     const data = await res.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+    const candidate = data?.candidates?.[0];
+    const rawText = candidate?.content?.parts?.map((p) => p.text || '').join('') || '';
     if (!rawText.trim()) {
       throw new Error('Empty Gemini response');
+    }
+
+    const groundingChunks = candidate?.groundingMetadata?.groundingChunks || [];
+    const groundingSources = groundingChunks
+      .filter((c) => c?.web?.uri)
+      .map((c) => ({
+        source: 'Google Search',
+        title: c.web.title || c.web.uri,
+        url: c.web.uri
+      }));
+
+    const mergedSources = [];
+    const seenUrls = new Set();
+    for (const s of [...web.results, ...groundingSources]) {
+      if (!s?.title && !s?.url) continue;
+      const key = s.url || s.title;
+      if (seenUrls.has(key)) continue;
+      seenUrls.add(key);
+      mergedSources.push({ source: s.source, title: s.title, url: s.url });
+      if (mergedSources.length >= 4) break;
     }
 
     const parsed = parseAssistantOutput(rawText);
@@ -285,8 +315,8 @@ export async function processAssistantMessage({
       reminder: parsed.reminder || null,
       cancelQuery: parsed.cancelQuery || null,
       provider: 'gemini',
-      webSearched: web.searched,
-      sources: web.results.slice(0, 3).map((s) => ({ source: s.source, title: s.title, url: s.url }))
+      webSearched: Boolean(web.searched || groundingSources.length > 0),
+      sources: mergedSources
     };
   } catch (err) {
     const fallback = fallbackProcessMessage(text, { now, tzOffsetMinutes, pendingReminders });

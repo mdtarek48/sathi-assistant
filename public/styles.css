@@ -80,6 +80,14 @@ body {
   color: var(--success);
 }
 
+.status-badge.waking {
+  color: #fbbf24;
+}
+
+.status-badge.offline {
+  color: #f87171;
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -296,6 +304,28 @@ body {
   color: var(--accent);
   font-size: 0.78rem;
   cursor: pointer;
+}
+
+.msg-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.source-link {
+  display: inline-block;
+  font-size: 0.72rem;
+  color: var(--accent);
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  border-radius: 999px;
+  padding: 2px 8px;
+  text-decoration: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer {

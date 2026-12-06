@@ -250,13 +250,37 @@ function formatRichText(text) {
     .replace(/^\*\s+/gm, '• ');
 }
 
-function appendMessage(role, text, meta = '') {
+function setStatusBadge(text, stateClass = '') {
+  statusBadge.textContent = text;
+  statusBadge.className = stateClass ? `status-badge ${stateClass}` : 'status-badge';
+}
+
+function appendMessage(role, text, meta = '', sources = []) {
   const wrap = document.createElement('div');
   wrap.className = `msg ${role}`;
   if (role === 'assistant') {
     const bodyEl = document.createElement('div');
     bodyEl.innerHTML = formatRichText(text);
     wrap.appendChild(bodyEl);
+
+    if (Array.isArray(sources) && sources.length > 0) {
+      const srcWrap = document.createElement('div');
+      srcWrap.className = 'msg-sources';
+      for (const s of sources.slice(0, 3)) {
+        if (!s?.url) continue;
+        const a = document.createElement('a');
+        a.className = 'source-link';
+        a.href = s.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = `🔗 ${s.source || s.title || 'সূত্র'}`;
+        a.title = s.title || s.url;
+        srcWrap.appendChild(a);
+      }
+      if (srcWrap.children.length > 0) {
+        wrap.appendChild(srcWrap);
+      }
+    }
   } else {
     wrap.textContent = text;
   }
@@ -385,18 +409,35 @@ function renderReminders() {
   }
 }
 
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !ct.includes('application/json')) {
+      const err = new Error(`HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function loadReminders() {
   try {
-    const res = await fetch('/api/reminders');
-    const data = await res.json();
+    const data = await fetchJsonWithTimeout('/api/reminders', {}, 7000);
     state.reminders = data.reminders || [];
     saveRemindersCache();
     renderReminders();
     scheduleLocalTimers();
+    return true;
   } catch {
-    statusBadge.textContent = 'অফলাইন মোড';
     renderReminders();
     scheduleLocalTimers();
+    return false;
   }
 }
 
@@ -424,25 +465,54 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
   const tzOffsetMinutes = -new Date().getTimezoneOffset();
 
   try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: clean,
-        history: state.history.slice(-8),
-        apiKey: state.geminiApiKey,
-        tzOffsetMinutes,
-        fromLive: Boolean(fromLive),
-        withAudio: Boolean(fromLive || state.autoSpeak)
-      })
-    });
-    const data = await res.json();
+    let data = null;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: clean,
+            history: state.history.slice(-8),
+            apiKey: state.geminiApiKey,
+            tzOffsetMinutes,
+            fromLive: Boolean(fromLive),
+            withAudio: Boolean(fromLive || state.autoSpeak)
+          })
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || !ct.includes('application/json')) {
+          if (attempt < maxAttempts && (res.status >= 502 || res.status === 0)) {
+            typingEl.textContent = 'সার্ভার জেগে উঠছে, উত্তর আনা হচ্ছে...';
+            await new Promise((r) => setTimeout(r, 2500));
+            continue;
+          }
+          throw new Error(`Server error ${res.status}`);
+        }
+        data = await res.json();
+        break;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          typingEl.textContent = 'সার্ভারের সাথে সংযোগ হচ্ছে, একটু অপেক্ষা করুন...';
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        throw err;
+      }
+    }
+
     typingEl.remove();
+    setStatusBadge('অনলাইন • প্রস্তুত');
+
+    if (data.aiError && data.provider !== 'gemini') {
+      console.warn('Assistant fallback reason:', data.aiError);
+    }
 
     const providerLabel = data.provider === 'gemini'
-      ? (data.webSearched ? 'সাথী (🌐 ওয়েব সার্চ + Gemini)' : 'সাথী (Gemini AI)')
+      ? (data.webSearched ? 'সাথী (🌐 লাইভ তথ্য + Gemini)' : 'সাথী (Gemini AI)')
       : 'সাথী (লোকাল মোড)';
-    const { speakBtn } = appendMessage('assistant', data.reply, providerLabel);
+    const { speakBtn } = appendMessage('assistant', data.reply, providerLabel, data.sources || []);
     state.history.push({ role: 'assistant', text: data.reply });
     saveHistory();
 
@@ -778,8 +848,15 @@ installBtn.addEventListener('click', async () => {
 });
 
 // SSE connection for real-time reminder alarm
+let activeEventSource = null;
+
 function connectSse() {
+  if (activeEventSource) {
+    activeEventSource.close();
+    activeEventSource = null;
+  }
   const es = new EventSource('/api/events');
+  activeEventSource = es;
   es.addEventListener('reminder-due', (e) => {
     try {
       const data = JSON.parse(e.data);
@@ -788,17 +865,63 @@ function connectSse() {
     } catch {}
   });
   es.onerror = () => {
-    statusBadge.textContent = 'পুনঃসংযোগ হচ্ছে...';
+    if (!navigator.onLine) {
+      setStatusBadge('অফলাইন মোড', 'offline');
+    } else {
+      setStatusBadge('পুনঃসংযোগ হচ্ছে...', 'waking');
+    }
   };
   es.addEventListener('connected', () => {
-    statusBadge.textContent = 'অনলাইন • প্রস্তুত';
+    setStatusBadge('অনলাইন • প্রস্তুত');
   });
 }
+
+async function wakeUpServerAndInit() {
+  renderReminders();
+  scheduleLocalTimers();
+
+  if (!navigator.onLine) {
+    setStatusBadge('অফলাইন মোড', 'offline');
+    return;
+  }
+
+  for (let attempt = 1; attempt <= 24; attempt++) {
+    try {
+      await fetchJsonWithTimeout('/api/ping', { cache: 'no-store' }, 5000);
+      setStatusBadge('অনলাইন • প্রস্তুত');
+      await loadReminders();
+      connectSse();
+      return;
+    } catch {
+      setStatusBadge(
+        attempt === 1 ? 'সার্ভার চালু হচ্ছে...' : `সার্ভার জেগে উঠছে... (${attempt})`,
+        'waking'
+      );
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+
+  setStatusBadge('সার্ভার সাড়া দিচ্ছে না', 'offline');
+}
+
+// Keep free-tier server awake while user has the app open
+setInterval(() => {
+  if (document.visibilityState === 'visible' && navigator.onLine) {
+    fetch('/api/ping', { cache: 'no-store' }).catch(() => {});
+  }
+}, 4 * 60 * 1000);
+
+window.addEventListener('online', () => {
+  wakeUpServerAndInit();
+});
+
+window.addEventListener('offline', () => {
+  setStatusBadge('অফলাইন মোড', 'offline');
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
 renderInitialMessages();
-loadReminders();
-connectSse();
+wakeUpServerAndInit();
