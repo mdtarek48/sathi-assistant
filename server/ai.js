@@ -1,6 +1,8 @@
 import { fallbackProcessMessage } from './parser.js';
 import { runLiveWebSearch } from './webSearch.js';
 
+let googleSearchBlocked = false;
+
 function formatOffsetISO(now, tzOffsetMinutes) {
   const sign = tzOffsetMinutes >= 0 ? '+' : '-';
   const abs = Math.abs(tzOffsetMinutes);
@@ -27,11 +29,33 @@ async function callGeminiModel(model, apiKey, payload, timeoutMs = 20000) {
   }
 }
 
+function formatWebFallbackReply(web, apiKeyInvalid = false) {
+  if (!web?.searched || !web?.results?.length) return null;
+  const intent = web.intent || {};
+  if (!intent.isNews && !intent.isWeather && !intent.isCurrency && !intent.isWiki) {
+    return null;
+  }
+  const filtered = (intent.isWiki && !intent.isNews && !intent.isWeather && !intent.isCurrency)
+    ? web.results.filter((r) => /wikipedia/i.test(r.source) || /web search/i.test(r.source))
+    : web.results;
+  if (!filtered.length) return null;
+
+  const lines = filtered.slice(0, 5).map((r, i) => {
+    const snippet = r.snippet ? ` — ${r.snippet.slice(0, 180)}` : '';
+    return `${i + 1}. **${r.title}** (${r.source})${snippet}`;
+  });
+  const header = 'লাইভ সূত্র থেকে পাওয়া সর্বশেষ তথ্য:';
+  const note = apiKeyInvalid
+    ? '\n\n⚠️ নোট: আপনার Gemini API Key-টি কাজ করছে না (অবৈধ বা মেয়াদোত্তীর্ণ)। পূর্ণাঙ্গ AI উত্তরের জন্য ⚙️ সেটিংস থেকে নতুন ফ্রি Gemini API Key দিন।'
+    : '';
+  return `${header}\n\n${lines.join('\n')}${note}`;
+}
+
 function parseAssistantOutput(rawText) {
   const text = String(rawText || '').trim();
   const actionMatch = text.match(/<ACTION>\s*([\s\S]*?)\s*<\/ACTION>/i);
   let reply = text.replace(/<ACTION>[\s\S]*?<\/ACTION>/gi, '').trim();
-  let actionData = { action: 'chat', reminder: null, cancelQuery: null };
+  let actionData = { action: 'chat', reminder: null, cancelQuery: null, note: null, noteQuery: null };
 
   if (actionMatch) {
     try {
@@ -39,7 +63,9 @@ function parseAssistantOutput(rawText) {
       actionData = {
         action: parsed.action || 'chat',
         reminder: parsed.reminder || null,
-        cancelQuery: parsed.cancelQuery || null
+        cancelQuery: parsed.cancelQuery || null,
+        note: parsed.note || null,
+        noteQuery: parsed.noteQuery || null
       };
     } catch {
       // keep default chat action if tag JSON was malformed
@@ -52,7 +78,9 @@ function parseAssistantOutput(rawText) {
         actionData = {
           action: parsed.action || 'chat',
           reminder: parsed.reminder || null,
-          cancelQuery: parsed.cancelQuery || null
+          cancelQuery: parsed.cancelQuery || null,
+          note: parsed.note || null,
+          noteQuery: parsed.noteQuery || null
         };
       }
     } catch {
@@ -126,7 +154,7 @@ export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }
     }
   };
 
-  const ttsAttempts = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-tts'];
+  const ttsAttempts = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
   for (const model of ttsAttempts) {
     try {
       const res = await callGeminiModel(model, apiKey.trim(), payload, 10000);
@@ -161,6 +189,7 @@ export async function processAssistantMessage({
   apiKey,
   tzOffsetMinutes = 360,
   pendingReminders = [],
+  notes = [],
   liveMode = false,
   now = new Date()
 }) {
@@ -176,8 +205,24 @@ export async function processAssistantMessage({
     ? pendingReminders.map((r) => `- [${r.id}] "${r.title}" due at ${r.dueAt}`).join('\n')
     : '(none)';
 
+  const notesSummary = notes.length
+    ? notes.map((n) => {
+        const kind = n.type === 'receivable'
+          ? `আমি পাবো — বর্তমান ব্যালান্স: ${n.amount} টাকা`
+          : n.type === 'payable'
+            ? `আমার কাছে পাবে — বর্তমান ব্যালান্স: ${n.amount} টাকা`
+            : 'সাধারণ নোট';
+        const status = n.settled ? ' [হিসাব সমান/পরিশোধিত]' : '';
+        const body = n.content ? ` | বিবরণ: ${n.content}` : '';
+        const recentEntries = Array.isArray(n.entries) && n.entries.length
+          ? ` | সাম্প্রতিক লেনদেন: ${n.entries.slice(-3).map((e) => `${e.op === 'sub' ? '-' : '+'}${e.amount}${e.note ? `(${e.note})` : ''}`).join(', ')}`
+          : '';
+        return `- [${n.id}] "${n.title}" (${kind}${status})${body}${recentEntries}`;
+      }).join('\n')
+    : '(কোনো নোট নেই)';
+
   const web = await runLiveWebSearch(text);
-  const useGoogleSearch = web.intent ? web.intent.needsSearch : true;
+  const useGoogleSearch = Boolean(!web.searched && !googleSearchBlocked && web.intent?.needsSearch);
   const webContext = web.searched
     ? [
         'লাইভ ওয়েব ও নিউজ ফিড ফলাফল (এই মুহূর্তে ইন্টারনেট থেকে সংগৃহীত):',
@@ -185,13 +230,14 @@ export async function processAssistantMessage({
           (r, i) => `[${i + 1}] (${r.source}) ${r.title}${r.snippet ? `\n${r.snippet}` : ''}`
         )
       ].join('\n\n')
-    : '(লাইভ RSS/API ফিডে সরাসরি ফলাফল কম পাওয়া গেছে — প্রয়োজনে Google Search টুল ব্যবহার করে যাচাই করো)';
+    : '(কোনো অতিরিক্ত লাইভ ফিড ফলাফল পাওয়া যায়নি)';
 
   const systemInstruction = [
     'তুমি "সাথী" — ১৮ বছর বয়সী একজন বুদ্ধিমান, সৎ, মিষ্টি ও বিশ্বস্ত বাংলাভাষী মেয়ে পার্সোনাল অ্যাসিস্ট্যান্ট।',
     'তুমি সবসময় পরিষ্কার, প্রাকৃতিক ও শুদ্ধ বাংলায় কথা বলবে (ব্যবহারকারী ইংরেজিতে চাইলে কেবল তখনই ইংরেজি দেবে)।',
     `বর্তমান স্থানীয় তারিখ ও সময়: ${localNowISO} (UTC offset: ${tzOffsetMinutes} minutes).`,
     `আসন্ন রিমাইন্ডার তালিকা:\n${pendingSummary}`,
+    `বর্তমান নোট ও লেনদেন হিসাব তালিকা:\n${notesSummary}`,
     '',
     webContext,
     '',
@@ -210,6 +256,17 @@ export async function processAssistantMessage({
     '  <ACTION>{"action":"create_reminder","reminder":{"title":"কাজের সংক্ষিপ্ত নাম","dueAtISO":"ISO-8601-with-offset"}}</ACTION>',
     '- যদি রিমাইন্ডারের তালিকা দেখতে চায়, তাহলে তালিকা লিখে শেষে যোগ করবে: <ACTION>{"action":"list_reminders"}</ACTION>',
     '- যদি কোনো রিমাইন্ডার বাতিল করতে বলে, তাহলে বাংলায় জানিয়ে শেষে যোগ করবে: <ACTION>{"action":"cancel_reminder","cancelQuery":"কাজের কীওয়ার্ড"}</ACTION>',
+    '',
+    'নোট ও টাকার হিসাব (Note ট্যাব) অ্যাকশন নিয়ম:',
+    '- নতুন নোট বা পাওনা/দেনার হিসাব যোগ করতে চাইলে (যখন ওই নামে নোট তালিকায় আগে থেকে নেই):',
+    '  <ACTION>{"action":"create_note","note":{"title":"ব্যক্তি বা কাজের আলাদা নাম","type":"general|receivable|payable","amount":0,"content":"বিবরণ"}}</ACTION>',
+    '  (আমি কারো কাছে টাকা পাবো = "receivable", কেউ আমার কাছে পাবে = "payable", সাধারণ নোট = "general" ও amount: 0)',
+    '- আগের কোনো নোট বা হিসাব আপডেট করতে চাইলে (যেমন: টাকা যোগ/বিয়োগ করা, পরিমাণ বদলানো, বিবরণ যোগ করা, অথবা টাকা পরিশোধ/শোধ হওয়া):',
+    '  <ACTION>{"action":"update_note","noteQuery":"আগের নোটের নাম বা id","note":{"deltaAmount":200,"entryNote":"লেনদেনের সংক্ষিপ্ত কারণ","settled":false}}</ACTION>',
+    '  (হিসাবে টাকা যোগ করতে চাইলে deltaAmount ধনাত্মক যেমন 200, বিয়োগ করতে চাইলে deltaAmount ঋণাত্মক যেমন -200 দেবে এবং entryNote-এ কারণ লিখবে — ব্যালান্স স্বয়ংক্রিয়ভাবে যোগ/বিয়োগ হয়ে যাবে। সাধারণ নোটে কিছু যোগ করতে appendContent দেবে, বা নতুন নাম/বিবরণে title/content দেবে।)',
+    '- কোনো নোট মুছে ফেলতে বললে:',
+    '  <ACTION>{"action":"delete_note","noteQuery":"নোটের নাম বা id"}</ACTION>',
+    '- নোট বা কার কাছে কত পাওনা/দেনা আছে জানতে চাইলে উপরের নোট তালিকা থেকে সঠিক হিসাব বলে শেষে যোগ করবে: <ACTION>{"action":"list_notes"}</ACTION>',
     '- সাধারণ প্রশ্নোত্তর বা চ্যাটে কোনো <ACTION> ট্যাগ দেওয়ার দরকার নেই — সরাসরি পরিপূর্ণ বাংলা উত্তর লিখবে।'
   ].join('\n');
 
@@ -240,19 +297,18 @@ export async function processAssistantMessage({
     : basePayload;
 
   try {
-    // Prioritize accurate models with Google Search grounding + fast fallbacks
-    const models = [
-      'gemini-3-flash-preview',
-      'gemini-2.5-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-flash-latest'
-    ];
+    // Prioritize verified fast models (for live voice calls, lead with fastest lite model)
+    const models = liveMode
+      ? ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.6-flash', 'gemini-flash-latest']
+      : ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-latest'];
     let res = null;
     for (const model of models) {
       try {
-        res = await callGeminiModel(model, apiKey.trim(), payload, 14000);
-        // If a fallback model rejects google_search tool with 400, retry without tools
-        if (res.status === 400 && useGoogleSearch) {
+        const activePayload = (!googleSearchBlocked && useGoogleSearch) ? payload : basePayload;
+        res = await callGeminiModel(model, apiKey.trim(), activePayload, 14000);
+        // If google_search grounding tool is unsupported (400) or quota-blocked (429), retry immediately without tools
+        if ((res.status === 400 || res.status === 429) && activePayload === payload) {
+          googleSearchBlocked = true;
           res = await callGeminiModel(model, apiKey.trim(), basePayload, 12000);
         }
         if (res.ok) break;
@@ -265,17 +321,31 @@ export async function processAssistantMessage({
 
     if (!res || !res.ok) {
       const errText = res ? await res.text() : 'Timeout';
+      const isInvalidKey = res?.status === 401 || res?.status === 403 || /api key not valid/i.test(errText);
       const fallback = fallbackProcessMessage(text, { now, tzOffsetMinutes, pendingReminders });
-      if (fallback.needsApiKeyHint) {
+      if (!fallback.needsApiKeyHint) {
         return {
-          action: 'chat',
-          reply: 'দুঃখিত, নেটওয়ার্ক বা সার্ভারের চাপে উত্তরটি আনতে একটু সমস্যা হয়েছে। অনুগ্রহ করে আরেকবার জিজ্ঞেস করো।',
+          ...fallback,
           provider: 'local-fallback',
           aiError: `Gemini API error (${res?.status || 'timeout'}): ${errText.slice(0, 200)}`
         };
       }
+      const webReply = formatWebFallbackReply(web, isInvalidKey);
+      if (webReply) {
+        return {
+          action: 'chat',
+          reply: webReply,
+          provider: 'local-fallback',
+          webSearched: true,
+          sources: web.results.slice(0, 4).map((s) => ({ source: s.source, title: s.title, url: s.url })),
+          aiError: `Gemini API error (${res?.status || 'timeout'}): ${errText.slice(0, 200)}`
+        };
+      }
       return {
-        ...fallback,
+        action: 'chat',
+        reply: isInvalidKey
+          ? 'আপনার Gemini API Key-টি সঠিক নয় বা মেয়াদ শেষ হয়েছে। অনুগ্রহ করে Google AI Studio থেকে একটি ফ্রি API Key নিয়ে উপরে ⚙️ সেটিংস-এ সেভ করুন।'
+          : 'দুঃখিত, নেটওয়ার্ক বা সার্ভারের চাপে উত্তরটি আনতে একটু সমস্যা হয়েছে। অনুগ্রহ করে আরেকবার জিজ্ঞেস করো।',
         provider: 'local-fallback',
         aiError: `Gemini API error (${res?.status || 'timeout'}): ${errText.slice(0, 200)}`
       };
@@ -314,6 +384,8 @@ export async function processAssistantMessage({
       reply: parsed.reply,
       reminder: parsed.reminder || null,
       cancelQuery: parsed.cancelQuery || null,
+      note: parsed.note || null,
+      noteQuery: parsed.noteQuery || null,
       provider: 'gemini',
       webSearched: Boolean(web.searched || groundingSources.length > 0),
       sources: mergedSources

@@ -176,6 +176,17 @@ export function formatLocalTime(isoString, tzOffsetMinutes = 360) {
   return `${day}/${month}, ${h12}:${m} ${ampm}`;
 }
 
+const WEEKDAYS_BN = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+
+export function formatLocalDate(isoString, tzOffsetMinutes = 360) {
+  const dt = new Date(new Date(isoString).getTime() + tzOffsetMinutes * 60 * 1000);
+  const day = dt.getUTCDate();
+  const month = dt.getUTCMonth() + 1;
+  const year = dt.getUTCFullYear();
+  const weekday = WEEKDAYS_BN[dt.getUTCDay()];
+  return `${day}/${month}/${year} (${weekday})`;
+}
+
 export function fallbackProcessMessage(text, { now = new Date(), tzOffsetMinutes = 360, pendingReminders = [] } = {}) {
   const normalized = normalizeDigits(text).trim();
 
@@ -209,7 +220,7 @@ export function fallbackProcessMessage(text, { now = new Date(), tzOffsetMinutes
     };
   }
 
-  // Basic offline Q&A for time/date/greetings
+  // Basic offline Q&A for time/date/identity/greetings
   const lower = normalized.toLowerCase();
   if (/কয়টা\s*বাজে|সময়\s*কত|what\s*time/i.test(lower)) {
     const formatted = formatLocalTime(now.toISOString(), tzOffsetMinutes);
@@ -219,10 +230,46 @@ export function fallbackProcessMessage(text, { now = new Date(), tzOffsetMinutes
     };
   }
 
-  if (/হ্যালো|হাই|সালাম|কেমন আছ|hello|hi\b/i.test(lower)) {
+  if (/আজ(?:কের)?\s*(?:কত\s*)?তারিখ|আজ\s*(?:কী|কি)\s*বার|what\s*(?:is\s*the\s*)?date|what\s*day/i.test(lower)) {
+    const formattedDate = formatLocalDate(now.toISOString(), tzOffsetMinutes);
     return {
       action: 'chat',
-      reply: 'হ্যালো! আমি আপনার পার্সোনাল অ্যাসিস্ট্যান্ট। আমাকে যেকোনো প্রশ্ন করতে পারেন, অথবা বলতে পারেন কখন কোন কাজের কথা মনে করিয়ে দিতে হবে।'
+      reply: `আজকের তারিখ ${formattedDate}।`
+    };
+  }
+
+  if (/তোমার\s*নাম|নাম\s*(?:কী|কি)|তুমি\s*কে|পরিচয়|who\s*are\s*you|what\s*is\s*your\s*name|your\s*name/i.test(lower)) {
+    return {
+      action: 'chat',
+      reply: 'আমার নাম সাথী! আমি আপনার বাংলাভাষী পার্সোনাল অ্যাসিস্ট্যান্ট।'
+    };
+  }
+
+  if (/তুমি\s*(?:কী|কি).*করতে\s*পারো|কীভাবে\s*সাহায্য|what\s*can\s*you\s*do/i.test(lower)) {
+    return {
+      action: 'chat',
+      reply: 'আমি আপনার কাজের রিমাইন্ডার ও অ্যালার্ম সেট করতে পারি, আজকের তাজা খবর, আবহাওয়া ও ডলারের রেট জানাতে পারি এবং যেকোনো প্রশ্নের উত্তর দিতে পারি।'
+    };
+  }
+
+  if (/ধন্যবাদ|শুকরিয়া|থ্যাংকস|thanks|thank\s*you/i.test(lower)) {
+    return {
+      action: 'chat',
+      reply: 'স্বাগতম! আর কিছু জানতে বা মনে করিয়ে দিতে চাইলে বলুন।'
+    };
+  }
+
+  if (/হ্যালো|হাই|সালাম|কেমন আছ|hello|hi\b|how are you/i.test(lower)) {
+    return {
+      action: 'chat',
+      reply: 'হ্যালো! আমি সাথী, ভালো আছি। আমাকে যেকোনো প্রশ্ন করতে পারেন, অথবা বলতে পারেন কখন কোন কাজের কথা মনে করিয়ে দিতে হবে।'
+    };
+  }
+
+  if (/^(?:হ্যাঁ|জ্বী|জি|ঠিক\s*আছে|ওকে|ok|okay|yes)\s*[!?.।]*$/i.test(lower)) {
+    return {
+      action: 'chat',
+      reply: 'জি, বলুন! আমি শুনছি। কী সাহায্য করতে পারি?'
     };
   }
 

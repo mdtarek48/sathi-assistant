@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#4f46e5" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Shathi Assistant</title>
+  <title>My Assistant</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -21,9 +21,9 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <img src="/icon-192.png" alt="Shathi Assistant" class="avatar-img" />
+        <img src="/icon-192.png" alt="My Assistant" class="avatar-img" />
         <div>
-          <h1>Shathi Assistant</h1>
+          <h1>My Assistant</h1>
           <span id="statusBadge" class="status-badge">অনলাইন • প্রস্তুত</span>
         </div>
       </div>
@@ -39,6 +39,7 @@
     <nav class="tab-bar">
       <button class="tab-btn active" data-tab="chat">💬 চ্যাট ও প্রশ্ন</button>
       <button class="tab-btn" data-tab="reminders">⏰ রিমাইন্ডার <span id="reminderCount" class="pill">0</span></button>
+      <button class="tab-btn" data-tab="notes">📝 Note <span id="noteCount" class="pill">0</span></button>
     </nav>
 
     <!-- Chat Tab -->
@@ -77,6 +78,132 @@
       </form>
       <div id="remindersList" class="reminders-list"></div>
     </main>
+
+    <!-- Note Tab -->
+    <main id="notesTab" class="tab-panel">
+      <div class="note-mode-bar">
+        <button type="button" class="note-mode-btn active" data-mode="general">
+          📝 সাধারণ নোট <span id="generalNoteCount" class="pill">0</span>
+        </button>
+        <button type="button" class="note-mode-btn" data-mode="accounts">
+          📒 হিসাব <span id="accountNoteCount" class="pill">0</span>
+        </button>
+      </div>
+
+      <!-- 1. সাধারণ নোট ভিউ -->
+      <section id="generalNotesView" class="note-section">
+        <div class="section-top-bar">
+          <h3>সাধারণ নোটসমূহ</h3>
+          <button type="button" id="openNewGeneralBtn" class="primary-btn compact-btn">+ নতুন নোট</button>
+        </div>
+
+        <form id="generalNoteForm" class="manual-form note-form hidden">
+          <h3 id="generalFormHeading">নতুন সাধারণ নোট</h3>
+          <input
+            id="generalNoteTitle"
+            type="text"
+            placeholder="নোটের আলাদা নাম দিন (যেমন: বাজার তালিকা)"
+            required
+          />
+          <textarea
+            id="generalNoteContent"
+            rows="3"
+            placeholder="নোটের বিবরণ লিখুন..."
+          ></textarea>
+          <p id="generalNoteError" class="form-error hidden"></p>
+          <div class="note-form-actions">
+            <button type="button" id="cancelGeneralBtn" class="secondary-btn">বাতিল</button>
+            <button type="submit" id="saveGeneralBtn" class="primary-btn">সেভ করুন</button>
+          </div>
+        </form>
+
+        <div id="generalNotesList" class="notes-list"></div>
+      </section>
+
+      <!-- 2. হিসাব ভিউ -->
+      <section id="accountsView" class="note-section hidden">
+        <!-- 2A. হিসাবের লিস্ট -->
+        <div id="accountsListView">
+          <div class="section-top-bar">
+            <h3>সকল হিসাবের লিস্ট</h3>
+            <button type="button" id="openNewAccountBtn" class="primary-btn compact-btn">+ নতুন হিসাব</button>
+          </div>
+
+          <form id="accountCreateForm" class="manual-form note-form hidden">
+            <h3 id="accountFormHeading">নতুন হিসাব যোগ করুন</h3>
+            <input
+              id="accountTitle"
+              type="text"
+              placeholder="ব্যক্তি বা হিসাবের আলাদা নাম (যেমন: করিম ভাই)"
+              required
+            />
+            <div class="manual-row">
+              <select id="accountType">
+                <option value="payable">❤️ আমার কাছে পাবে</option>
+                <option value="receivable">💚 আমি পাবো</option>
+              </select>
+              <input
+                id="accountAmount"
+                type="number"
+                min="0"
+                step="any"
+                placeholder="শুরুর টাকা ৳ (ঐচ্ছিক)"
+              />
+            </div>
+            <input
+              id="accountContent"
+              type="text"
+              placeholder="বিবরণ (ঐচ্ছিক)"
+            />
+            <p id="accountFormError" class="form-error hidden"></p>
+            <div class="note-form-actions">
+              <button type="button" id="cancelAccountBtn" class="secondary-btn">বাতিল</button>
+              <button type="submit" id="saveAccountBtn" class="primary-btn">সেভ করুন</button>
+            </div>
+          </form>
+
+          <div id="accountsList" class="notes-list"></div>
+        </div>
+
+        <!-- 2B. নির্দিষ্ট হিসাবের বিস্তারিত ও লেনদেন -->
+        <div id="accountDetailView" class="hidden">
+          <div class="account-detail-top">
+            <button type="button" id="backToAccountsBtn" class="secondary-btn compact-btn">← হিসাবের লিস্ট</button>
+            <div class="account-detail-actions">
+              <button type="button" id="editOpenAccountBtn" class="small-btn" title="হিসাব এডিট">✏️</button>
+              <button type="button" id="deleteOpenAccountBtn" class="small-btn" title="হিসাব মুছুন">🗑</button>
+            </div>
+          </div>
+
+          <div id="accountBalanceCard" class="account-balance-card"></div>
+
+          <form id="ledgerTxForm" class="manual-form note-form">
+            <h3>নতুন লেনদেন এন্ট্রি করুন</h3>
+            <div class="manual-row">
+              <input
+                id="ledgerTxAmount"
+                type="number"
+                min="1"
+                step="any"
+                placeholder="টাকার পরিমাণ (৳)"
+                required
+              />
+              <input
+                id="ledgerTxNote"
+                type="text"
+                placeholder="বিবরণ / কারণ (ঐচ্ছিক)"
+              />
+            </div>
+            <div class="ledger-tx-buttons">
+              <button type="button" id="ledgerSubBtn" class="ledger-btn sub">💸 দিলাম / বিয়োগ (-)</button>
+              <button type="button" id="ledgerAddBtn" class="ledger-btn add">➕ পাওনা যোগ (+)</button>
+            </div>
+          </form>
+
+          <div id="accountEntriesList" class="notes-list"></div>
+        </div>
+      </section>
+    </main>
   </div>
 
   <!-- Live Voice Call Overlay -->
@@ -85,10 +212,22 @@
       <div class="live-badge">🔴 লাইভ ভয়েস কল</div>
       <div id="liveOrb" class="live-orb">🎙️</div>
       <h2 id="liveStatusText">শুনছি... কথা বলুন</h2>
-      <p id="liveSubtitle" class="live-subtitle">আপনি বাংলায় যেকোনো প্রশ্ন করতে পারেন বা রিমাইন্ডার বলতে পারেন</p>
+      <p id="liveSubtitle" class="live-subtitle">কথা বলা শেষ হলে নিচে "উত্তর দিন" চাপুন</p>
       <div class="live-controls">
-        <button type="button" id="interruptLiveBtn" class="secondary-btn">✋ কথা থামান</button>
+        <button type="button" id="interruptLiveBtn" class="live-answer-btn">✅ কথা শেষ / উত্তর দিন</button>
         <button type="button" id="endLiveBtn" class="danger-btn">📞 কল কাটুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirm Modal -->
+  <div id="confirmModal" class="modal hidden">
+    <div class="modal-card confirm-card">
+      <h2 id="confirmTitle">নিশ্চিত করুন</h2>
+      <p id="confirmMessage" class="confirm-message"></p>
+      <div class="modal-actions">
+        <button type="button" id="confirmCancelBtn" class="secondary-btn">না, থাকুক</button>
+        <button type="button" id="confirmOkBtn" class="danger-btn">হ্যাঁ, মুছুন</button>
       </div>
     </div>
   </div>

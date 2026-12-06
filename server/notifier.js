@@ -75,7 +75,7 @@ export async function deliverReminderOnline(reminder, db) {
       const res = await fetch(`https://ntfy.sh/${encodeURIComponent(ntfyTopic)}`, {
         method: 'POST',
         headers: {
-          Title: 'Reminder - Shathi Assistant',
+          Title: 'Reminder - My Assistant',
           Priority: 'urgent',
           Tags: 'alarm_clock,bell'
         },

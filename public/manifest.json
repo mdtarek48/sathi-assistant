@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Shathi Assistant",
-  "short_name": "Shathi Assistant",
+  "name": "My Assistant",
+  "short_name": "My Assistant",
   "description": "আপনার পার্সোনাল ভয়েস ও চ্যাট অ্যাসিস্ট্যান্ট এবং অনলাইন রিমাইন্ডার অ্যাপ",
   "lang": "bn",
   "dir": "ltr",

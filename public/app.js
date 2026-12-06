@@ -4,6 +4,45 @@ const chatInput = document.getElementById('chatInput');
 const micBtn = document.getElementById('micBtn');
 const reminderCountEl = document.getElementById('reminderCount');
 const remindersListEl = document.getElementById('remindersList');
+const noteCountEl = document.getElementById('noteCount');
+const generalNoteCountEl = document.getElementById('generalNoteCount');
+const accountNoteCountEl = document.getElementById('accountNoteCount');
+
+const generalNotesView = document.getElementById('generalNotesView');
+const openNewGeneralBtn = document.getElementById('openNewGeneralBtn');
+const generalNoteForm = document.getElementById('generalNoteForm');
+const generalFormHeading = document.getElementById('generalFormHeading');
+const generalNoteTitle = document.getElementById('generalNoteTitle');
+const generalNoteContent = document.getElementById('generalNoteContent');
+const generalNoteError = document.getElementById('generalNoteError');
+const cancelGeneralBtn = document.getElementById('cancelGeneralBtn');
+const saveGeneralBtn = document.getElementById('saveGeneralBtn');
+const generalNotesList = document.getElementById('generalNotesList');
+
+const accountsView = document.getElementById('accountsView');
+const accountsListView = document.getElementById('accountsListView');
+const openNewAccountBtn = document.getElementById('openNewAccountBtn');
+const accountCreateForm = document.getElementById('accountCreateForm');
+const accountFormHeading = document.getElementById('accountFormHeading');
+const accountTitleInput = document.getElementById('accountTitle');
+const accountTypeSelect = document.getElementById('accountType');
+const accountAmountInput = document.getElementById('accountAmount');
+const accountContentInput = document.getElementById('accountContent');
+const accountFormError = document.getElementById('accountFormError');
+const cancelAccountBtn = document.getElementById('cancelAccountBtn');
+const saveAccountBtn = document.getElementById('saveAccountBtn');
+const accountsList = document.getElementById('accountsList');
+
+const accountDetailView = document.getElementById('accountDetailView');
+const backToAccountsBtn = document.getElementById('backToAccountsBtn');
+const editOpenAccountBtn = document.getElementById('editOpenAccountBtn');
+const deleteOpenAccountBtn = document.getElementById('deleteOpenAccountBtn');
+const accountBalanceCard = document.getElementById('accountBalanceCard');
+const ledgerTxAmount = document.getElementById('ledgerTxAmount');
+const ledgerTxNote = document.getElementById('ledgerTxNote');
+const ledgerSubBtn = document.getElementById('ledgerSubBtn');
+const ledgerAddBtn = document.getElementById('ledgerAddBtn');
+const accountEntriesList = document.getElementById('accountEntriesList');
 const pushBtn = document.getElementById('pushBtn');
 const installBtn = document.getElementById('installBtn');
 const statusBadge = document.getElementById('statusBadge');
@@ -29,6 +68,11 @@ const tgChatInput = document.getElementById('tgChatInput');
 
 const alarmModal = document.getElementById('alarmModal');
 const alarmText = document.getElementById('alarmText');
+const confirmModal = document.getElementById('confirmModal');
+const confirmTitleEl = document.getElementById('confirmTitle');
+const confirmMessageEl = document.getElementById('confirmMessage');
+const confirmCancelBtn = document.getElementById('confirmCancelBtn');
+const confirmOkBtn = document.getElementById('confirmOkBtn');
 let activeAlarmReminder = null;
 let deferredInstallPrompt = null;
 let localTimers = new Map();
@@ -47,6 +91,11 @@ const state = {
   fontFamily: localStorage.getItem('sathi_font_family') || DEFAULT_FONT,
   autoSpeak: localStorage.getItem('sathi_auto_speak_v2') === 'true',
   reminders: JSON.parse(localStorage.getItem('sathi_reminders_cache') || '[]'),
+  notes: JSON.parse(localStorage.getItem('sathi_notes_cache') || '[]'),
+  noteMode: 'general',
+  selectedAccountId: null,
+  editingGeneralId: null,
+  editingAccountId: null,
   liveCallActive: false,
   liveBusy: false,
   isListening: false
@@ -59,6 +108,10 @@ applyFontFamily(state.fontFamily);
 
 function saveRemindersCache() {
   localStorage.setItem('sathi_reminders_cache', JSON.stringify(state.reminders));
+}
+
+function saveNotesCache() {
+  localStorage.setItem('sathi_notes_cache', JSON.stringify(state.notes));
 }
 
 function saveHistory() {
@@ -466,6 +519,20 @@ function setLiveUi(mode, statusText, subtitleText) {
   liveOrb.textContent = mode === 'listening' ? '🎙️' : mode === 'speaking' ? '🔊' : '💭';
   if (statusText) liveStatusText.textContent = statusText;
   if (subtitleText !== undefined) liveSubtitle.textContent = subtitleText;
+
+  if (mode === 'listening') {
+    interruptLiveBtn.className = 'live-answer-btn';
+    interruptLiveBtn.textContent = '✅ কথা শেষ / উত্তর দিন';
+    interruptLiveBtn.disabled = false;
+  } else if (mode === 'thinking') {
+    interruptLiveBtn.className = 'secondary-btn';
+    interruptLiveBtn.textContent = '⏳ উত্তর আনছি...';
+    interruptLiveBtn.disabled = true;
+  } else if (mode === 'speaking') {
+    interruptLiveBtn.className = 'secondary-btn';
+    interruptLiveBtn.textContent = '✋ কথা থামান';
+    interruptLiveBtn.disabled = false;
+  }
 }
 
 async function sendUserMessage(text, { fromLive = false } = {}) {
@@ -539,13 +606,19 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
     if (data.createdReminder || data.cancelledReminder) {
       loadReminders();
     }
+    if (data.createdNote || data.updatedNote || data.deletedNote) {
+      loadNotes();
+    }
 
     const playReply = async () => {
       if (data.audioBase64) {
         const blob = base64ToBlob(data.audioBase64, data.audioMimeType || 'audio/wav');
         await playAudioBlob(blob, speakBtn);
-      } else {
-        await speakText(data.reply, speakBtn);
+        return;
+      }
+      const played = await speakText(data.reply, speakBtn);
+      if (!played && fromLive && state.liveCallActive) {
+        await fallbackBrowserSpeak(data.reply);
       }
     };
 
@@ -617,25 +690,60 @@ document.getElementById('manualReminderForm').addEventListener('submit', async (
 // Voice Recognition (single tap + Live Call loop)
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
+let liveCommittedBuffer = '';
+let liveSessionFinal = '';
+let liveInterimBuffer = '';
+
+function resetLiveBuffers() {
+  liveCommittedBuffer = '';
+  liveSessionFinal = '';
+  liveInterimBuffer = '';
+}
+
+function getLiveBufferedText() {
+  return `${liveCommittedBuffer} ${liveSessionFinal} ${liveInterimBuffer}`.trim();
+}
 
 function startLiveListening() {
   if (!recognition || !state.liveCallActive || state.liveBusy || state.isListening) return;
   try {
     recognition.lang = state.voiceLang;
+    recognition.continuous = true;
     recognition.interimResults = true;
     state.isListening = true;
-    setLiveUi('listening', 'শুনছি... কথা বলুন', 'আপনি বাংলায় কথা বলুন, বলা শেষ হলে আমি উত্তর দেব');
+    const existingText = getLiveBufferedText();
+    setLiveUi(
+      'listening',
+      'শুনছি... কথা বলুন',
+      existingText || 'কথা বলা শেষ হলে নিচে "✅ কথা শেষ / উত্তর দিন" চাপুন'
+    );
     recognition.start();
   } catch {
     state.isListening = false;
   }
 }
 
+function submitLiveTranscript() {
+  if (!state.liveCallActive || state.liveBusy) return;
+  const spoken = getLiveBufferedText();
+  if (!spoken) {
+    liveSubtitle.textContent = 'এখনো কিছু শোনা যায়নি — কথা বলে আবার চাপুন';
+    return;
+  }
+
+  resetLiveBuffers();
+  state.liveBusy = true;
+  state.isListening = false;
+  try { recognition?.abort(); } catch {}
+  sendUserMessage(spoken, { fromLive: true });
+}
+
 function stopLiveCall() {
   state.liveCallActive = false;
   state.liveBusy = false;
   state.isListening = false;
-  try { recognition?.stop(); } catch {}
+  resetLiveBuffers();
+  try { recognition?.abort(); } catch {}
   stopCurrentSpeech();
   liveModal.classList.add('hidden');
 }
@@ -645,26 +753,37 @@ if (SpeechRecognition) {
   recognition.maxAlternatives = 1;
 
   recognition.onresult = (event) => {
-    let interim = '';
+    if (state.liveCallActive) {
+      if (state.liveBusy) return;
+      let sessionFinal = '';
+      let sessionInterim = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const t = event.results[i][0]?.transcript || '';
+        if (event.results[i].isFinal) {
+          sessionFinal += (sessionFinal ? ' ' : '') + t;
+        } else {
+          sessionInterim += (sessionInterim ? ' ' : '') + t;
+        }
+      }
+      liveSessionFinal = sessionFinal.trim();
+      liveInterimBuffer = sessionInterim.trim();
+      const combined = getLiveBufferedText();
+      if (combined) {
+        liveSubtitle.textContent = combined;
+      }
+      return;
+    }
+
     let finalText = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
-      const t = event.results[i][0]?.transcript || '';
       if (event.results[i].isFinal) {
-        finalText += t;
-      } else {
-        interim += t;
+        finalText += (finalText ? ' ' : '') + (event.results[i][0]?.transcript || '');
       }
     }
-
-    if (state.liveCallActive && (interim || finalText)) {
-      liveSubtitle.textContent = finalText || interim;
-    }
-
     if (finalText.trim()) {
-      const wasLive = state.liveCallActive;
       state.isListening = false;
       try { recognition.stop(); } catch {}
-      sendUserMessage(finalText.trim(), { fromLive: wasLive });
+      sendUserMessage(finalText.trim(), { fromLive: false });
     }
   };
 
@@ -672,7 +791,13 @@ if (SpeechRecognition) {
     state.isListening = false;
     micBtn.classList.remove('listening');
     if (state.liveCallActive && !state.liveBusy) {
-      setTimeout(() => startLiveListening(), 350);
+      const pending = `${liveSessionFinal} ${liveInterimBuffer}`.trim();
+      if (pending) {
+        liveCommittedBuffer = `${liveCommittedBuffer} ${pending}`.trim();
+      }
+      liveSessionFinal = '';
+      liveInterimBuffer = '';
+      setTimeout(() => startLiveListening(), 250);
     }
   };
 
@@ -684,6 +809,8 @@ if (SpeechRecognition) {
         alert('মাইক্রোফোন ব্যবহারের অনুমতি পাওয়া যায়নি। ব্রাউজার সেটিংস থেকে Microphone Allow করুন।');
         stopLiveCall();
       }
+    } else if (state.liveCallActive && ev.error === 'audio-capture') {
+      liveSubtitle.textContent = 'মাইক্রোফোন পাওয়া যায়নি — ডিভাইসের মাইক্রোফোন চেক করুন।';
     }
   };
 
@@ -694,6 +821,7 @@ if (SpeechRecognition) {
       return;
     }
     recognition.lang = state.voiceLang;
+    recognition.continuous = false;
     recognition.interimResults = false;
     state.isListening = true;
     micBtn.classList.add('listening');
@@ -704,6 +832,7 @@ if (SpeechRecognition) {
     // Unlock browser audio context on direct tap so mobile playback works smoothly
     playAlarmChime();
     stopCurrentSpeech();
+    resetLiveBuffers();
     state.liveCallActive = true;
     state.liveBusy = false;
     liveModal.classList.remove('hidden');
@@ -718,11 +847,17 @@ if (SpeechRecognition) {
 }
 
 interruptLiveBtn.addEventListener('click', () => {
-  stopCurrentSpeech();
-  state.liveBusy = false;
-  if (state.liveCallActive) {
-    startLiveListening();
+  if (!state.liveCallActive) return;
+  if (!state.liveBusy) {
+    // User finished speaking -> immediately send accumulated speech for an answer
+    submitLiveTranscript();
+    return;
   }
+  // If Saathi is currently speaking, interrupt and resume listening for next question
+  stopCurrentSpeech();
+  resetLiveBuffers();
+  state.liveBusy = false;
+  startLiveListening();
 });
 
 endLiveBtn.addEventListener('click', stopLiveCall);
@@ -896,8 +1031,533 @@ function connectSse() {
   });
 }
 
+// Notes & Ledger Logic
+function formatTaka(amount) {
+  return `৳ ${Number(amount || 0).toLocaleString('bn-BD')}`;
+}
+
+function formatBnDateTime(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString('bn-BD', {
+    dateStyle: 'medium',
+    timeStyle: 'short'
+  });
+}
+
+function showBoxError(el, msg) {
+  if (!msg) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function askDeleteConfirm(title, message) {
+  return new Promise((resolve) => {
+    confirmTitleEl.textContent = title || 'নিশ্চিত করুন';
+    confirmMessageEl.textContent = message || 'আপনি কি এটি মুছে ফেলতে চান?';
+    confirmModal.classList.remove('hidden');
+
+    const cleanup = (result) => {
+      confirmModal.classList.add('hidden');
+      confirmOkBtn.onclick = null;
+      confirmCancelBtn.onclick = null;
+      confirmModal.onclick = null;
+      resolve(result);
+    };
+
+    confirmOkBtn.onclick = () => cleanup(true);
+    confirmCancelBtn.onclick = () => cleanup(false);
+    confirmModal.onclick = (e) => {
+      if (e.target === confirmModal) cleanup(false);
+    };
+  });
+}
+
+function resetGeneralForm(hide = true) {
+  state.editingGeneralId = null;
+  generalFormHeading.textContent = 'নতুন সাধারণ নোট';
+  saveGeneralBtn.textContent = 'সেভ করুন';
+  generalNoteTitle.value = '';
+  generalNoteContent.value = '';
+  showBoxError(generalNoteError, '');
+  if (hide) generalNoteForm.classList.add('hidden');
+}
+
+function resetAccountForm(hide = true) {
+  state.editingAccountId = null;
+  accountFormHeading.textContent = 'নতুন হিসাব যোগ করুন';
+  saveAccountBtn.textContent = 'সেভ করুন';
+  accountTitleInput.value = '';
+  accountTypeSelect.value = 'payable';
+  accountAmountInput.value = '';
+  accountAmountInput.disabled = false;
+  accountContentInput.value = '';
+  showBoxError(accountFormError, '');
+  if (hide) accountCreateForm.classList.add('hidden');
+}
+
+function startEditGeneralNote(note) {
+  state.editingGeneralId = note.id;
+  generalFormHeading.textContent = `এডিট করুন: ${note.title}`;
+  saveGeneralBtn.textContent = 'আপডেট করুন';
+  generalNoteTitle.value = note.title;
+  generalNoteContent.value = note.content || '';
+  showBoxError(generalNoteError, '');
+  generalNoteForm.classList.remove('hidden');
+  generalNoteTitle.focus();
+}
+
+function startEditAccount(note) {
+  state.noteMode = 'accounts';
+  state.selectedAccountId = null;
+  state.editingAccountId = note.id;
+  accountFormHeading.textContent = `হিসাব এডিট করুন: ${note.title}`;
+  saveAccountBtn.textContent = 'আপডেট করুন';
+  accountTitleInput.value = note.title;
+  accountTypeSelect.value = note.type === 'receivable' ? 'receivable' : 'payable';
+  accountAmountInput.value = String(note.amount || 0);
+  accountContentInput.value = note.content || '';
+  showBoxError(accountFormError, '');
+  renderNotes();
+  accountCreateForm.classList.remove('hidden');
+  accountTitleInput.focus();
+}
+
+function setNoteMode(mode) {
+  state.noteMode = mode;
+  if (mode === 'accounts') {
+    state.selectedAccountId = null;
+  }
+  document.querySelectorAll('.note-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+  renderNotes();
+}
+
+function renderGeneralNotes(generalNotes) {
+  generalNotesList.innerHTML = '';
+  if (generalNotes.length === 0) {
+    generalNotesList.innerHTML = '<p style="color:#94a3b8;text-align:center;margin-top:24px;">কোনো সাধারণ নোট নেই। "+ নতুন নোট" চাপুন।</p>';
+    return;
+  }
+
+  for (const n of generalNotes) {
+    const card = document.createElement('div');
+    card.className = 'note-item';
+
+    const head = document.createElement('div');
+    head.className = 'note-head';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'note-title';
+    titleEl.textContent = n.title;
+    const badge = document.createElement('span');
+    badge.className = 'note-badge general';
+    badge.textContent = '📝 সাধারণ নোট';
+    head.append(titleEl, badge);
+    card.appendChild(head);
+
+    if (n.content) {
+      const body = document.createElement('div');
+      body.className = 'note-content';
+      body.textContent = n.content;
+      card.appendChild(body);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'note-foot';
+    const dateEl = document.createElement('span');
+    dateEl.className = 'note-date';
+    dateEl.textContent = formatBnDateTime(n.updatedAt || n.createdAt);
+
+    const actions = document.createElement('div');
+    actions.className = 'reminder-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'small-btn';
+    editBtn.textContent = '✏️';
+    editBtn.title = 'এডিট করুন';
+    editBtn.onclick = () => startEditGeneralNote(n);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'small-btn';
+    delBtn.textContent = '🗑';
+    delBtn.title = 'মুছুন';
+    delBtn.onclick = async () => {
+      const ok = await askDeleteConfirm(
+        'নোট মুছবেন?',
+        `"${n.title}" নোটটি স্থায়ীভাবে মুছে ফেলতে চান?`
+      );
+      if (!ok) return;
+      await fetch(`/api/notes/${n.id}`, { method: 'DELETE' });
+      if (state.editingGeneralId === n.id) resetGeneralForm(true);
+      loadNotes();
+    };
+
+    actions.append(editBtn, delBtn);
+    foot.append(dateEl, actions);
+    card.appendChild(foot);
+    generalNotesList.appendChild(card);
+  }
+}
+
+function renderAccountsList(accounts) {
+  accountsList.innerHTML = '';
+  if (accounts.length === 0) {
+    accountsList.innerHTML = '<p style="color:#94a3b8;text-align:center;margin-top:24px;">কোনো হিসাব নেই। "+ নতুন হিসাব" চাপুন।</p>';
+    return;
+  }
+
+  for (const n of accounts) {
+    const card = document.createElement('div');
+    card.className = `note-item account-card ${n.settled ? 'settled' : ''}`;
+    card.onclick = () => {
+      state.selectedAccountId = n.id;
+      renderNotes();
+    };
+
+    const head = document.createElement('div');
+    head.className = 'note-head';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'note-title';
+    titleEl.textContent = n.title;
+
+    const badge = document.createElement('span');
+    badge.className = `note-badge ${n.type || 'payable'}`;
+    if (n.amount === 0) {
+      badge.textContent = `✓ সমান • ${formatTaka(0)}`;
+    } else if (n.type === 'receivable') {
+      badge.textContent = `আমি পাবো • ব্যালান্স: ${formatTaka(n.amount)}`;
+    } else {
+      badge.textContent = `আমার কাছে পাবে • ব্যালান্স: ${formatTaka(n.amount)}`;
+    }
+    head.append(titleEl, badge);
+    card.appendChild(head);
+
+    if (n.content) {
+      const body = document.createElement('div');
+      body.className = 'note-content';
+      body.textContent = n.content;
+      card.appendChild(body);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'note-foot';
+    const count = Array.isArray(n.entries) ? n.entries.length : 0;
+    const dateEl = document.createElement('span');
+    dateEl.className = 'note-date';
+    dateEl.textContent = `${count}টি লেনদেন • ${formatBnDateTime(n.updatedAt || n.createdAt)}`;
+
+    const openHint = document.createElement('span');
+    openHint.className = 'note-date';
+    openHint.style.color = 'var(--accent)';
+    openHint.textContent = 'হিসাব খুলুন →';
+
+    foot.append(dateEl, openHint);
+    card.appendChild(foot);
+    accountsList.appendChild(card);
+  }
+}
+
+function renderAccountDetail(account) {
+  const entries = Array.isArray(account.entries) ? account.entries : [];
+  let totalAdd = 0;
+  let totalSub = 0;
+  for (const e of entries) {
+    if (e.op === 'sub') totalSub += Number(e.amount || 0);
+    else totalAdd += Number(e.amount || 0);
+  }
+
+  const balanceClass = account.amount === 0
+    ? 'zero'
+    : account.type === 'receivable'
+      ? 'receivable'
+      : 'payable';
+  const statusLabel = account.amount === 0
+    ? 'হিসাব সমান / পরিশোধিত'
+    : account.type === 'receivable'
+      ? 'আমি পাবো'
+      : 'আমার কাছে পাবে';
+
+  accountBalanceCard.innerHTML = '';
+  const h2 = document.createElement('h2');
+  h2.textContent = account.title;
+  const bal = document.createElement('div');
+  bal.className = `balance-big ${balanceClass}`;
+  bal.textContent = `ব্যালান্স: ${formatTaka(account.amount)} (${statusLabel})`;
+  const stats = document.createElement('div');
+  stats.className = 'ledger-stats';
+  stats.textContent = `➕ মোট যোগ: ${formatTaka(totalAdd)} • ➖ মোট দেওয়া/বিয়োগ: ${formatTaka(totalSub)} • লেনদেন: ${entries.length}টি`;
+  accountBalanceCard.append(h2, bal, stats);
+  if (account.content) {
+    const desc = document.createElement('div');
+    desc.className = 'note-date';
+    desc.textContent = account.content;
+    accountBalanceCard.appendChild(desc);
+  }
+
+  accountEntriesList.innerHTML = '';
+  if (entries.length === 0) {
+    accountEntriesList.innerHTML = '<p style="color:#94a3b8;text-align:center;margin-top:20px;">এখনো কোনো লেনদেন এন্ট্রি হয়নি। উপরে টাকার পরিমাণ লিখে যোগ বা বিয়োগ করুন।</p>';
+    return;
+  }
+
+  for (const entry of [...entries].reverse()) {
+    const row = document.createElement('div');
+    row.className = 'entry-card';
+
+    const info = document.createElement('div');
+    info.className = 'entry-card-info';
+    const title = document.createElement('div');
+    title.className = `entry-card-title entry-op ${entry.op === 'sub' ? 'sub' : 'add'}`;
+    title.textContent = `${entry.op === 'sub' ? '💸 দিলাম / বিয়োগ' : '➕ যোগ'}: ${formatTaka(entry.amount)}${entry.note ? ` — ${entry.note}` : ''}`;
+    const time = document.createElement('div');
+    time.className = 'entry-card-time';
+    time.textContent = `📅 ${formatBnDateTime(entry.at)}`;
+    info.append(title, time);
+
+    const right = document.createElement('div');
+    right.className = 'entry-card-right';
+    const balAfter = document.createElement('div');
+    balAfter.className = 'entry-card-balance';
+    balAfter.textContent = entry.balanceAfter !== undefined ? `ব্যালান্স\n${formatTaka(entry.balanceAfter)}` : '';
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'small-btn';
+    delBtn.textContent = '✕';
+    delBtn.title = 'এই লেনদেনটি মুছুন';
+    delBtn.onclick = async () => {
+      const opLabel = entry.op === 'sub' ? 'দিলাম / বিয়োগ' : 'যোগ';
+      const noteInfo = entry.note ? ` (${entry.note})` : '';
+      const ok = await askDeleteConfirm(
+        'লেনদেন মুছবেন?',
+        `${opLabel}: ${formatTaka(entry.amount)}${noteInfo}\nএই এন্ট্রিটি মুছে দিলে ব্যালান্স পুনরায় হিসাব হবে। আপনি কি নিশ্চিত?`
+      );
+      if (!ok) return;
+      await fetch(`/api/notes/${account.id}/entries/${entry.id}`, { method: 'DELETE' });
+      loadNotes();
+    };
+    right.append(balAfter, delBtn);
+
+    row.append(info, right);
+    accountEntriesList.appendChild(row);
+  }
+}
+
+function renderNotes() {
+  const generalNotes = state.notes.filter((n) => n.type === 'general');
+  const accounts = state.notes.filter((n) => n.type === 'receivable' || n.type === 'payable');
+
+  noteCountEl.textContent = String(state.notes.length);
+  generalNoteCountEl.textContent = String(generalNotes.length);
+  accountNoteCountEl.textContent = String(accounts.length);
+
+  const isGeneral = state.noteMode === 'general';
+  generalNotesView.classList.toggle('hidden', !isGeneral);
+  accountsView.classList.toggle('hidden', isGeneral);
+
+  if (isGeneral) {
+    renderGeneralNotes(generalNotes);
+    return;
+  }
+
+  const selected = state.selectedAccountId
+    ? accounts.find((a) => a.id === state.selectedAccountId)
+    : null;
+
+  if (selected) {
+    accountsListView.classList.add('hidden');
+    accountDetailView.classList.remove('hidden');
+    renderAccountDetail(selected);
+  } else {
+    state.selectedAccountId = null;
+    accountDetailView.classList.add('hidden');
+    accountsListView.classList.remove('hidden');
+    renderAccountsList(accounts);
+  }
+}
+
+async function loadNotes() {
+  try {
+    const data = await fetchJsonWithTimeout('/api/notes', {}, 7000);
+    state.notes = data.notes || [];
+    saveNotesCache();
+    renderNotes();
+    return true;
+  } catch {
+    renderNotes();
+    return false;
+  }
+}
+
+document.querySelectorAll('.note-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setNoteMode(btn.dataset.mode));
+});
+
+openNewGeneralBtn.addEventListener('click', () => {
+  resetGeneralForm(false);
+  generalNoteForm.classList.remove('hidden');
+  generalNoteTitle.focus();
+});
+
+cancelGeneralBtn.addEventListener('click', () => resetGeneralForm(true));
+
+generalNoteForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showBoxError(generalNoteError, '');
+  const title = generalNoteTitle.value.trim().replace(/\s+/g, ' ');
+  const content = generalNoteContent.value.trim();
+
+  if (!title) {
+    showBoxError(generalNoteError, 'অনুগ্রহ করে নোটের নাম লিখুন।');
+    return;
+  }
+  const dup = state.notes.some(
+    (n) => n.id !== state.editingGeneralId && n.title.trim().toLowerCase() === title.toLowerCase()
+  );
+  if (dup) {
+    showBoxError(generalNoteError, `"${title}" নামে আগেই একটি নোট আছে। আলাদা নাম দিন।`);
+    return;
+  }
+
+  try {
+    const isEdit = Boolean(state.editingGeneralId);
+    const url = isEdit ? `/api/notes/${state.editingGeneralId}` : '/api/notes';
+    const res = await fetch(url, {
+      method: isEdit ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, type: 'general', amount: 0, content })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBoxError(generalNoteError, data.error || 'নোট সেভ করা যায়নি।');
+      return;
+    }
+    resetGeneralForm(true);
+    await loadNotes();
+  } catch {
+    showBoxError(generalNoteError, 'সার্ভারের সাথে সংযোগ পাওয়া যাচ্ছে না।');
+  }
+});
+
+openNewAccountBtn.addEventListener('click', () => {
+  resetAccountForm(false);
+  accountCreateForm.classList.remove('hidden');
+  accountTitleInput.focus();
+});
+
+cancelAccountBtn.addEventListener('click', () => resetAccountForm(true));
+
+accountCreateForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showBoxError(accountFormError, '');
+  const title = accountTitleInput.value.trim().replace(/\s+/g, ' ');
+  const type = accountTypeSelect.value;
+  const amount = Number(accountAmountInput.value || 0);
+  const content = accountContentInput.value.trim();
+
+  if (!title) {
+    showBoxError(accountFormError, 'অনুগ্রহ করে হিসাবের নাম লিখুন।');
+    return;
+  }
+  if (Number.isNaN(amount) || amount < 0) {
+    showBoxError(accountFormError, 'সঠিক টাকার পরিমাণ লিখুন।');
+    return;
+  }
+  const dup = state.notes.some(
+    (n) => n.id !== state.editingAccountId && n.title.trim().toLowerCase() === title.toLowerCase()
+  );
+  if (dup) {
+    showBoxError(accountFormError, `"${title}" নামে আগেই একটি হিসাব/নোট আছে। আলাদা নাম দিন।`);
+    return;
+  }
+
+  try {
+    const isEdit = Boolean(state.editingAccountId);
+    const url = isEdit ? `/api/notes/${state.editingAccountId}` : '/api/notes';
+    const res = await fetch(url, {
+      method: isEdit ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, type, amount, content })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBoxError(accountFormError, data.error || 'হিসাব সেভ করা যায়নি।');
+      return;
+    }
+    resetAccountForm(true);
+    state.selectedAccountId = data.note?.id || null;
+    await loadNotes();
+  } catch {
+    showBoxError(accountFormError, 'সার্ভারের সাথে সংযোগ পাওয়া যাচ্ছে না।');
+  }
+});
+
+backToAccountsBtn.addEventListener('click', () => {
+  state.selectedAccountId = null;
+  renderNotes();
+});
+
+editOpenAccountBtn.addEventListener('click', () => {
+  const acc = state.notes.find((n) => n.id === state.selectedAccountId);
+  if (acc) startEditAccount(acc);
+});
+
+deleteOpenAccountBtn.addEventListener('click', async () => {
+  const id = state.selectedAccountId;
+  if (!id) return;
+  const acc = state.notes.find((n) => n.id === id);
+  const ok = await askDeleteConfirm(
+    'হিসাব মুছবেন?',
+    `"${acc?.title || 'এই'}" হিসাব এবং এর সব লেনদেনের ইতিহাস স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?`
+  );
+  if (!ok) return;
+  await fetch(`/api/notes/${id}`, { method: 'DELETE' });
+  state.selectedAccountId = null;
+  loadNotes();
+});
+
+async function submitAccountTransaction(op) {
+  const id = state.selectedAccountId;
+  if (!id) return;
+  const amount = Number(ledgerTxAmount.value || 0);
+  if (!amount || amount <= 0) {
+    ledgerTxAmount.focus();
+    return;
+  }
+  ledgerSubBtn.disabled = true;
+  ledgerAddBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/notes/${id}/entries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        op,
+        amount,
+        note: ledgerTxNote.value.trim()
+      })
+    });
+    if (res.ok) {
+      ledgerTxAmount.value = '';
+      ledgerTxNote.value = '';
+      await loadNotes();
+    }
+  } finally {
+    ledgerSubBtn.disabled = false;
+    ledgerAddBtn.disabled = false;
+  }
+}
+
+ledgerSubBtn.addEventListener('click', () => submitAccountTransaction('sub'));
+ledgerAddBtn.addEventListener('click', () => submitAccountTransaction('add'));
+
 async function wakeUpServerAndInit() {
   renderReminders();
+  renderNotes();
   scheduleLocalTimers();
 
   if (!navigator.onLine) {
@@ -909,7 +1569,7 @@ async function wakeUpServerAndInit() {
     try {
       await fetchJsonWithTimeout('/api/ping', { cache: 'no-store' }, 5000);
       setStatusBadge('অনলাইন • প্রস্তুত');
-      await loadReminders();
+      await Promise.all([loadReminders(), loadNotes()]);
       connectSse();
       return;
     } catch {

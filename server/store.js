@@ -18,6 +18,7 @@ function defaultState() {
   return {
     vapidKeys,
     reminders: [],
+    notes: [],
     subscriptions: [],
     settings: {
       geminiApiKey: process.env.GEMINI_API_KEY || '',
@@ -42,6 +43,7 @@ export function loadDb() {
       parsed.vapidKeys = webpush.generateVAPIDKeys();
     }
     parsed.reminders = Array.isArray(parsed.reminders) ? parsed.reminders : [];
+    parsed.notes = Array.isArray(parsed.notes) ? parsed.notes : [];
     parsed.subscriptions = Array.isArray(parsed.subscriptions) ? parsed.subscriptions : [];
     const saved = parsed.settings || {};
     parsed.settings = {

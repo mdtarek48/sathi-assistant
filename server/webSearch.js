@@ -34,10 +34,11 @@ const CITY_LIST = [
   ['সিঙ্গাপুর', 'Singapore'], ['কুয়ালালামপুর', 'Kuala Lumpur'], ['টোকিও', 'Tokyo']
 ];
 
-const NEWS_PATTERN = /(?:খবর|সংবাদ|নিউজ|হেডলাইন|শিরোনাম|ঘটনা|আপডেট|তাজা|আজকের|সর্বশেষ|ব্রেকিং|খেলা|ক্রিকেট|ফুটবল|ম্যাচ|স্কোর|নির্বাচন|অর্থনীতি|সোনার\s*দাম|বাজার|news|headline|breaking|latest|score|match|update|today)/i;
+const NEWS_PATTERN = /(?:খবর|সংবাদ|নিউজ|হেডলাইন|শিরোনাম|ঘটনা|আপডেট|তাজা|আজকের\s*(?:খবর|সংবাদ|ঘটনা|তাজা)|সর্বশেষ|ব্রেকিং|খেলা|ক্রিকেট|ফুটবল|ম্যাচ|স্কোর|নির্বাচন|অর্থনীতি|সোনার\s*দাম|বাজারদর|শেয়ার\s*বাজার|দাম\s*কত|news|headline|breaking|latest|score|match|update)/i;
 const WEATHER_PATTERN = /(?:আবহাওয়া|আবহাওয়া|তাপমাত্রা|বৃষ্টি|গরম|শীত|ঝড়|ঝড়|weather|temperature|forecast|rain)/i;
 const CURRENCY_PATTERN = /(?:ডলার|টাকা|ইউরো|পাউন্ড|রিয়াল|রিয়াল|দিরহাম|রুপি|মুদ্রা|এক্সচেঞ্জ|dollar|usd|bdt|eur|gbp|sar|inr|aed|exchange\s*rate|currency)/i;
 const WIKI_PATTERN = /(?:কে\b|কী\b|কি\b|কবে|কোথায়|কোথায়|কেন|কীভাবে|কিভাবে|সম্পর্কে|ইতিহাস|রাজধানী|জনসংখ্যা|সংজ্ঞা|what|who|when|where|why|how|history|about|explain|define)/i;
+const PERSONAL_OR_CHIT_PATTERN = /(?:তোমার\s*নাম|তোমার\s*বয়স|তুমি\s*কে|তুমি\s*(?:কী|কি).*করো|তোমার\s*পরিচয়|who\s*are\s*you|what\s*is\s*your\s*name|how\s*are\s*you|what\s*can\s*you\s*do)/i;
 
 function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
   const controller = new AbortController();
@@ -66,10 +67,14 @@ function stripHtmlTags(str) {
 export function shouldSearchWeb(text) {
   const clean = String(text || '').trim();
   if (!clean || clean.length < 3) return false;
-  const isPureGreeting = /^(?:হ্যালো|হাই|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*আছো?|ধন্যবাদ|ভালো\s*আছি|thanks|thank\s*you|hi+|hello|ok|okay|ঠিক\s*আছে)\s*[!?.।]*$/i.test(clean);
+  const isPureGreeting = /^(?:হ্যালো|হাই|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*আছো?|ধন্যবাদ|ভালো\s*আছি|হ্যাঁ|জ্বী|জি|thanks|thank\s*you|hi+|hello|ok|okay|yes|ঠিক\s*আছে)\s*[!?.।]*$/i.test(clean);
   if (isPureGreeting) return false;
+  if (PERSONAL_OR_CHIT_PATTERN.test(clean)) return false;
+  if (/(?:কয়টা\s*বাজে|সময়\s*কত|what\s*time|আজ(?:কের)?\s*তারিখ|আজ\s*(?:কী|কি)\s*বার)/i.test(clean)) return false;
   const isReminderCommand = /(?:মনে\s*করিয়|মনে\s*করাই|রিমাইন্ডার|অ্যালার্ম|এলার্ম|remind\s*me|list\s*reminders|cancel\s*reminder|রিমাইন্ডার.*বাতিল|কী\s*কী\s*কাজ\s*আছে)/i.test(clean);
   if (isReminderCommand) return false;
+  const isNoteCommand = /(?:নোট\s*(?:কর|লেখ|রাখ|দেখা|আপডেট|বদল|মুছ)|নোটে\s*(?:যোগ|লেখ|বসা|আপডেট)|টাকা\s*(?:পাবো|পাবে|দিয়েছে|পরিশোধ|শোধ)|হিসাব\s*(?:রাখ|দেখা|আপডেট))/i.test(clean);
+  if (isNoteCommand) return false;
   return true;
 }
 
@@ -329,28 +334,33 @@ export async function runLiveWebSearch(query) {
     return { searched: false, results: [], intent };
   }
 
-  const results = [];
-  const collect = (promise) =>
+  const weatherResults = [];
+  const currencyResults = [];
+  const newsResults = [];
+  const wikiResults = [];
+  const tavilyResults = [];
+
+  const collectInto = (bucket, promise) =>
     Promise.resolve(promise)
       .then((val) => {
         if (!val) return;
-        if (Array.isArray(val)) results.push(...val);
-        else results.push(val);
+        if (Array.isArray(val)) bucket.push(...val);
+        else bucket.push(val);
       })
       .catch(() => {});
 
   const tasks = [];
-  if (intent.isWeather) tasks.push(collect(fetchLiveWeather(query)));
-  if (intent.isCurrency) tasks.push(collect(fetchLiveCurrency(query)));
-  if (intent.isNews || (!intent.isWeather && !intent.isCurrency)) {
-    tasks.push(collect(searchGoogleNews(query)));
+  if (intent.isWeather) tasks.push(collectInto(weatherResults, fetchLiveWeather(query)));
+  if (intent.isCurrency) tasks.push(collectInto(currencyResults, fetchLiveCurrency(query)));
+  if (intent.isNews) {
+    tasks.push(collectInto(newsResults, searchGoogleNews(query)));
   }
   if (intent.isWiki) {
-    tasks.push(collect(searchWikipedia('bn', query)));
-    tasks.push(collect(searchWikipedia('en', query)));
+    tasks.push(collectInto(wikiResults, searchWikipedia('bn', query)));
+    tasks.push(collectInto(wikiResults, searchWikipedia('en', query)));
   }
   if (process.env.TAVILY_API_KEY?.trim()) {
-    tasks.push(collect(searchTavily(query)));
+    tasks.push(collectInto(tavilyResults, searchTavily(query)));
   }
 
   if (tasks.length === 0) {
@@ -363,9 +373,13 @@ export async function runLiveWebSearch(query) {
     new Promise((resolve) => setTimeout(resolve, 2800))
   ]);
 
+  const ordered = intent.isNews
+    ? [...weatherResults, ...currencyResults, ...newsResults, ...tavilyResults, ...wikiResults]
+    : [...weatherResults, ...currencyResults, ...wikiResults, ...tavilyResults, ...newsResults];
+
   return {
-    searched: results.length > 0,
-    results: results.slice(0, 8),
+    searched: ordered.length > 0,
+    results: ordered.slice(0, 8),
     intent
   };
 }

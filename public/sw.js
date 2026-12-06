@@ -1,5 +1,6 @@
-const CACHE_NAME = 'shathi-assistant-v13';
+const CACHE_NAME = 'my-assistant-v21';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png'];
+const IS_LOCALHOST = self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -37,7 +38,7 @@ async function isValidAssetResponse(request, res) {
     if (!ct.includes('text/html')) return false;
     const text = await res.clone().text();
     // Guard against Render/proxy waking or error interstitial pages overwriting our app shell
-    return text.includes('Shathi Assistant') && text.includes('chatForm');
+    return text.includes('My Assistant') && text.includes('chatForm');
   }
   // Static JS/CSS/JSON/icon files should never be replaced by an HTML error page
   if (ct.includes('text/html')) return false;
@@ -63,6 +64,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+    return;
+  }
+
+  // On localhost, always fetch latest local edits first
+  if (IS_LOCALHOST) {
+    event.respondWith(
+      fetchWithTimeout(request, 6000).catch(() => caches.match(request, { ignoreSearch: true }))
+    );
     return;
   }
 
@@ -111,7 +120,7 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'রিমাইন্ডার — Shathi Assistant',
+    title: 'রিমাইন্ডার — My Assistant',
     body: 'আপনার নির্ধারিত কাজের সময় হয়েছে!',
     url: '/'
   };
