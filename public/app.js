@@ -35,6 +35,7 @@ let localTimers = new Map();
 let currentAudio = null;
 let currentAudioUrl = null;
 let speechResolve = null;
+let activeSpeakBtn = null;
 
 const DEFAULT_FONT = "'Noto Serif Bengali', 'Noto Serif', serif";
 
@@ -44,7 +45,7 @@ const state = {
   voiceLang: localStorage.getItem('sathi_voice_lang') || 'bn-BD',
   voiceName: 'Leda',
   fontFamily: localStorage.getItem('sathi_font_family') || DEFAULT_FONT,
-  autoSpeak: localStorage.getItem('sathi_auto_speak') !== 'false',
+  autoSpeak: localStorage.getItem('sathi_auto_speak_v2') === 'true',
   reminders: JSON.parse(localStorage.getItem('sathi_reminders_cache') || '[]'),
   liveCallActive: false,
   liveBusy: false,
@@ -65,6 +66,10 @@ function saveHistory() {
 }
 
 function stopCurrentSpeech() {
+  if (activeSpeakBtn) {
+    activeSpeakBtn.textContent = '🔊 শুনুন';
+    activeSpeakBtn = null;
+  }
   if (currentAudio) {
     currentAudio.pause();
     currentAudio.onended = null;
@@ -110,23 +115,20 @@ function fallbackBrowserSpeak(text) {
 
 async function playAudioBlob(blob, btnEl = null) {
   stopCurrentSpeech();
-  const originalLabel = btnEl ? btnEl.textContent : '';
+  activeSpeakBtn = btnEl;
   currentAudioUrl = URL.createObjectURL(blob);
   currentAudio = new Audio(currentAudioUrl);
-  if (btnEl) btnEl.textContent = '🔊 বলছি...';
+  if (btnEl) btnEl.textContent = '⏹ থামান';
 
   await new Promise((resolve) => {
     speechResolve = resolve;
     currentAudio.onended = () => {
-      if (btnEl) btnEl.textContent = originalLabel || '🔊 শুনুন';
       stopCurrentSpeech();
     };
     currentAudio.onerror = () => {
-      if (btnEl) btnEl.textContent = originalLabel || '🔊 শুনুন';
       stopCurrentSpeech();
     };
     currentAudio.play().catch(() => {
-      if (btnEl) btnEl.textContent = originalLabel || '🔊 শুনুন';
       stopCurrentSpeech();
     });
   });
@@ -144,7 +146,7 @@ function base64ToBlob(base64, mimeType = 'audio/wav') {
 async function speakText(text, btnEl = null) {
   if (!text) return false;
   stopCurrentSpeech();
-  const originalLabel = btnEl ? btnEl.textContent : '';
+  activeSpeakBtn = btnEl;
   if (btnEl) btnEl.textContent = '⏳ কণ্ঠ তৈরি হচ্ছে...';
 
   try {
@@ -160,11 +162,14 @@ async function speakText(text, btnEl = null) {
     if (!res.ok) throw new Error('TTS unavailable');
 
     const blob = await res.blob();
+    if (btnEl && activeSpeakBtn !== btnEl) return null;
     await playAudioBlob(blob, btnEl);
     return true;
   } catch {
-    if (btnEl) btnEl.textContent = originalLabel || '🔊 শুনুন';
-    return false;
+    const wasCancelled = btnEl && activeSpeakBtn !== btnEl;
+    if (activeSpeakBtn === btnEl) activeSpeakBtn = null;
+    if (btnEl) btnEl.textContent = '🔊 শুনুন';
+    return wasCancelled ? null : false;
   }
 }
 
@@ -295,7 +300,22 @@ function appendMessage(role, text, meta = '', sources = []) {
     speakBtn.type = 'button';
     speakBtn.className = 'speak-btn';
     speakBtn.textContent = '🔊 শুনুন';
-    speakBtn.onclick = () => speakText(text, speakBtn);
+    speakBtn.onclick = async () => {
+      if (activeSpeakBtn === speakBtn) {
+        stopCurrentSpeech();
+        return;
+      }
+      const played = await speakText(text, speakBtn);
+      if (played === false) {
+        activeSpeakBtn = speakBtn;
+        speakBtn.textContent = '⏹ থামান';
+        await fallbackBrowserSpeak(text);
+        if (activeSpeakBtn === speakBtn) {
+          activeSpeakBtn = null;
+          speakBtn.textContent = '🔊 শুনুন';
+        }
+      }
+    };
     metaRow.append(label, speakBtn);
     wrap.appendChild(metaRow);
   }
@@ -779,7 +799,7 @@ settingsForm.addEventListener('submit', async (e) => {
   localStorage.setItem('sathi_voice_lang', state.voiceLang);
   localStorage.setItem('sathi_voice_name', state.voiceName);
   localStorage.setItem('sathi_font_family', state.fontFamily);
-  localStorage.setItem('sathi_auto_speak', String(state.autoSpeak));
+  localStorage.setItem('sathi_auto_speak_v2', String(state.autoSpeak));
   applyFontFamily(state.fontFamily);
 
   const payload = {
