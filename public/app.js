@@ -58,6 +58,7 @@ const endLiveBtn = document.getElementById('endLiveBtn');
 const settingsModal = document.getElementById('settingsModal');
 const settingsForm = document.getElementById('settingsForm');
 const geminiKeyInput = document.getElementById('geminiKeyInput');
+const geminiStatusBadge = document.getElementById('geminiStatusBadge');
 const voiceLangSelect = document.getElementById('voiceLangSelect');
 const voiceNameSelect = document.getElementById('voiceNameSelect');
 const fontFamilySelect = document.getElementById('fontFamilySelect');
@@ -903,6 +904,39 @@ async function enableOnlinePush() {
 
 pushBtn.addEventListener('click', enableOnlinePush);
 
+let geminiCheckTimer = null;
+
+async function checkGeminiApiStatus(keyOverride) {
+  if (!geminiStatusBadge) return;
+  geminiStatusBadge.className = 'api-status-badge checking';
+  geminiStatusBadge.textContent = '⏳ যাচাই হচ্ছে...';
+  try {
+    const res = await fetch('/api/gemini-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: typeof keyOverride === 'string' ? keyOverride.trim() : state.geminiApiKey })
+    });
+    const data = await res.json();
+    if (data.active) {
+      geminiStatusBadge.className = 'api-status-badge active';
+      geminiStatusBadge.textContent = '🟢 একটিভ';
+    } else {
+      geminiStatusBadge.className = 'api-status-badge deactive';
+      geminiStatusBadge.textContent = '🔴 ডি একটিভ';
+    }
+  } catch {
+    geminiStatusBadge.className = 'api-status-badge deactive';
+    geminiStatusBadge.textContent = '🔴 ডি একটিভ';
+  }
+}
+
+geminiKeyInput.addEventListener('input', () => {
+  clearTimeout(geminiCheckTimer);
+  geminiCheckTimer = setTimeout(() => {
+    checkGeminiApiStatus(geminiKeyInput.value);
+  }, 500);
+});
+
 // Settings modal
 document.getElementById('settingsBtn').addEventListener('click', async () => {
   geminiKeyInput.value = state.geminiApiKey;
@@ -917,6 +951,7 @@ document.getElementById('settingsBtn').addEventListener('click', async () => {
     if (s.voiceName) voiceNameSelect.value = s.voiceName;
   } catch {}
   settingsModal.classList.remove('hidden');
+  checkGeminiApiStatus(geminiKeyInput.value);
 });
 
 document.getElementById('closeSettingsBtn').addEventListener('click', () => {
@@ -952,6 +987,7 @@ settingsForm.addEventListener('submit', async (e) => {
   });
 
   settingsModal.classList.add('hidden');
+  checkGeminiApiStatus(state.geminiApiKey);
   appendMessage('assistant', 'সেটিংস সেভ করা হয়েছে!');
 });
 

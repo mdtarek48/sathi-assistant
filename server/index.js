@@ -417,6 +417,35 @@ app.post('/api/settings', (req, res) => {
   });
 });
 
+app.post('/api/gemini-status', async (req, res) => {
+  const { apiKey } = req.body || {};
+  const db = loadDb();
+  const effectiveKey = (typeof apiKey === 'string' && apiKey.trim())
+    ? apiKey.trim()
+    : (db.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+
+  if (!effectiveKey) {
+    return res.json({ active: false, reason: 'missing' });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const checkRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(effectiveKey)}`,
+      { signal: controller.signal }
+    );
+    if (checkRes.ok) {
+      return res.json({ active: true });
+    }
+    return res.json({ active: false, reason: 'invalid', status: checkRes.status });
+  } catch {
+    return res.json({ active: false, reason: 'network' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.post('/api/tts', async (req, res) => {
   const { text, apiKey, voiceName } = req.body || {};
   if (!text || !String(text).trim()) {
