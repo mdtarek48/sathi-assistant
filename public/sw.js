@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-assistant-v22';
+const CACHE_NAME = 'my-assistant-v23';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 const IS_LOCALHOST = self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
