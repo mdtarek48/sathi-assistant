@@ -112,29 +112,33 @@ export async function deliverReminderOnline(reminder, db) {
 
 export function startReminderScheduler() {
   const tick = async () => {
-    const db = loadDb();
-    const nowMs = Date.now();
-    let changed = false;
+    try {
+      const db = loadDb();
+      const nowMs = Date.now();
+      let changed = false;
 
-    for (const reminder of db.reminders) {
-      if (reminder.status === 'pending' && new Date(reminder.dueAt).getTime() <= nowMs) {
-        reminder.status = 'sent';
-        reminder.sentAt = new Date(nowMs).toISOString();
-        changed = true;
-        try {
-          reminder.delivery = await deliverReminderOnline(reminder, db);
-        } catch (err) {
-          reminder.deliveryError = err.message;
+      for (const reminder of db.reminders) {
+        if (reminder.status === 'pending' && new Date(reminder.dueAt).getTime() <= nowMs) {
+          reminder.status = 'sent';
+          reminder.sentAt = new Date(nowMs).toISOString();
+          changed = true;
+          try {
+            reminder.delivery = await deliverReminderOnline(reminder, db);
+          } catch (err) {
+            reminder.deliveryError = err.message;
+          }
         }
       }
-    }
 
-    if (changed) {
-      saveDb(db);
+      if (changed) {
+        saveDb(db);
+      }
+    } catch (err) {
+      console.error('Reminder scheduler error:', err?.message || err);
     }
   };
 
-  const timer = setInterval(tick, 5000);
+  const timer = setInterval(tick, 2000);
   timer.unref();
   return timer;
 }

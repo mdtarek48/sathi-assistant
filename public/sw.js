@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-assistant-v23';
+const CACHE_NAME = 'my-assistant-v25';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 const IS_LOCALHOST = self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
@@ -145,6 +145,65 @@ self.addEventListener('push', (event) => {
       data: { url: payload.url || '/', id: payload.id }
     })
   );
+});
+
+let swReminders = [];
+const swFiredIds = new Set();
+let swNextTimer = null;
+
+function checkSwDueReminders() {
+  const now = Date.now();
+  for (const r of swReminders) {
+    if (!r || r.status !== 'pending' || swFiredIds.has(r.id)) continue;
+    const dueMs = new Date(r.dueAt).getTime();
+    if (!Number.isNaN(dueMs) && dueMs <= now) {
+      swFiredIds.add(r.id);
+      self.registration.showNotification('তোমার একটা কাজ আছে! — My Assistant', {
+        body: r.title,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        vibrate: [400, 150, 400, 150, 400],
+        requireInteraction: true,
+        tag: r.id || 'sathi-reminder',
+        data: { url: '/', id: r.id }
+      }).catch(() => {});
+
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'REMINDER_DUE_FROM_SW', reminder: r });
+        }
+      }).catch(() => {});
+    }
+  }
+}
+
+function scheduleSwNextReminder() {
+  if (swNextTimer) {
+    clearTimeout(swNextTimer);
+    swNextTimer = null;
+  }
+  checkSwDueReminders();
+  const now = Date.now();
+  let earliestMs = Infinity;
+  for (const r of swReminders) {
+    if (!r || r.status !== 'pending' || swFiredIds.has(r.id)) continue;
+    const diff = new Date(r.dueAt).getTime() - now;
+    if (diff > 0 && diff < earliestMs) {
+      earliestMs = diff;
+    }
+  }
+  if (Number.isFinite(earliestMs) && earliestMs < 24 * 60 * 60 * 1000) {
+    swNextTimer = setTimeout(() => {
+      scheduleSwNextReminder();
+    }, Math.min(earliestMs + 50, 60000));
+  }
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SYNC_REMINDERS') {
+    swReminders = Array.isArray(event.data.reminders) ? event.data.reminders : [];
+    scheduleSwNextReminder();
+  }
 });
 
 self.addEventListener('notificationclick', (event) => {

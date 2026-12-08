@@ -37,10 +37,13 @@ const CITY_LIST = [
 const NEWS_PATTERN = /(?:খবর|সংবাদ|নিউজ|হেডলাইন|শিরোনাম|ঘটনা|আপডেট|তাজা|আজকের\s*(?:খবর|সংবাদ|ঘটনা|তাজা)|সর্বশেষ|ব্রেকিং|খেলা|ক্রিকেট|ফুটবল|ম্যাচ|স্কোর|নির্বাচন|অর্থনীতি|সোনার\s*দাম|বাজারদর|শেয়ার\s*বাজার|দাম\s*কত|news|headline|breaking|latest|score|match|update)/i;
 const WEATHER_PATTERN = /(?:আবহাওয়া|আবহাওয়া|তাপমাত্রা|বৃষ্টি|গরম|শীত|ঝড়|ঝড়|weather|temperature|forecast|rain)/i;
 const CURRENCY_PATTERN = /(?:ডলার|টাকা|ইউরো|পাউন্ড|রিয়াল|রিয়াল|দিরহাম|রুপি|মুদ্রা|এক্সচেঞ্জ|dollar|usd|bdt|eur|gbp|sar|inr|aed|exchange\s*rate|currency)/i;
-const WIKI_PATTERN = /(?:কে\b|কী\b|কি\b|কবে|কোথায়|কোথায়|কেন|কীভাবে|কিভাবে|সম্পর্কে|ইতিহাস|রাজধানী|জনসংখ্যা|সংজ্ঞা|what|who|when|where|why|how|history|about|explain|define)/i;
+const WIKI_PATTERN = /(?:ইতিহাস|রাজধানী|জনসংখ্যা|সংজ্ঞা|আবিষ্কার|মুক্তিযুদ্ধ|সম্পর্কে|জীবনী|সাল|বৃহত্তম|দীর্ঘতম|ক্ষুদ্রতম|সর্বোচ্চ|কী\s*জিনিস|কে\s*(?:ছিলেন|আবিষ্কার|লিখেছেন|প্রতিষ্ঠা)|who\s+(?:is|was|invented|wrote)|capital\s+of|population\s+of|history\s+of|define\b)/i;
 const PERSONAL_OR_CHIT_PATTERN = /(?:তোমার\s*নাম|তোমার\s*বয়স|তুমি\s*কে|তুমি\s*(?:কী|কি).*করো|তোমার\s*পরিচয়|who\s*are\s*you|what\s*is\s*your\s*name|how\s*are\s*you|what\s*can\s*you\s*do)/i;
 
-function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
+const SEARCH_CACHE = new Map();
+const CACHE_TTL_MS = 45 * 1000;
+
+function fetchWithTimeout(url, options = {}, timeoutMs = 1600) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
@@ -88,7 +91,7 @@ export function classifySearchIntent(text) {
   const isCurrency = CURRENCY_PATTERN.test(clean);
   const isWiki = !isWeather && !isCurrency && WIKI_PATTERN.test(clean);
   return {
-    needsSearch: true,
+    needsSearch: Boolean(isNews || isWeather || isCurrency || isWiki || process.env.TAVILY_API_KEY?.trim()),
     isNews,
     isWeather,
     isCurrency,
@@ -148,7 +151,7 @@ function parseGoogleNewsRss(xml, maxItems = 6) {
 }
 
 async function fetchRssFeed(url, maxItems = 6) {
-  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 2400);
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 1600);
   if (!res.ok) return [];
   const xml = await res.text();
   return parseGoogleNewsRss(xml, maxItems);
@@ -199,7 +202,7 @@ async function searchWikipedia(lang, query) {
   const url =
     `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search` +
     `&gsrsearch=${encodeURIComponent(cleaned)}&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&exchars=750&format=json`;
-  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'ShathiAssistant/1.0' } }, 2200);
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'MyAssistant/1.0' } }, 1500);
   if (!res.ok) return [];
   const data = await res.json();
   const pages = Object.values(data?.query?.pages || {});
@@ -243,7 +246,7 @@ async function fetchLiveWeather(text) {
   const geoRes = await fetchWithTimeout(
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city.query)}&count=1&format=json`,
     {},
-    2200
+    1500
   );
   if (!geoRes.ok) return null;
   const geo = await geoRes.json();
@@ -253,7 +256,7 @@ async function fetchLiveWeather(text) {
   const wxRes = await fetchWithTimeout(
     `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2`,
     {},
-    2200
+    1500
   );
   if (!wxRes.ok) return null;
   const wx = await wxRes.json();
@@ -277,7 +280,7 @@ async function fetchLiveCurrency(text) {
   if (!CURRENCY_PATTERN.test(text)) {
     return null;
   }
-  const res = await fetchWithTimeout('https://open.er-api.com/v6/latest/USD', {}, 2400);
+  const res = await fetchWithTimeout('https://open.er-api.com/v6/latest/USD', {}, 1600);
   if (!res.ok) return null;
   const data = await res.json();
   const r = data?.rates;
@@ -334,6 +337,12 @@ export async function runLiveWebSearch(query) {
     return { searched: false, results: [], intent };
   }
 
+  const cacheKey = `${intent.isNews ? 'N' : ''}${intent.isWeather ? 'W' : ''}${intent.isCurrency ? 'C' : ''}${intent.isWiki ? 'K' : ''}:${String(query || '').trim().toLowerCase()}`;
+  const cached = SEARCH_CACHE.get(cacheKey);
+  if (cached && (Date.now() - cached.ts) < CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   const weatherResults = [];
   const currencyResults = [];
   const newsResults = [];
@@ -367,19 +376,27 @@ export async function runLiveWebSearch(query) {
     return { searched: false, results: [], intent };
   }
 
-  // Hard 2.8s cap so slow feeds never delay the reply; keeps whatever finished in time
+  // Hard 1.7s cap so slow feeds never delay the reply; keeps whatever finished in time
   await Promise.race([
     Promise.allSettled(tasks),
-    new Promise((resolve) => setTimeout(resolve, 2800))
+    new Promise((resolve) => setTimeout(resolve, 1700))
   ]);
 
   const ordered = intent.isNews
     ? [...weatherResults, ...currencyResults, ...newsResults, ...tavilyResults, ...wikiResults]
     : [...weatherResults, ...currencyResults, ...wikiResults, ...tavilyResults, ...newsResults];
 
-  return {
+  const value = {
     searched: ordered.length > 0,
     results: ordered.slice(0, 8),
     intent
   };
+  if (value.searched) {
+    SEARCH_CACHE.set(cacheKey, { ts: Date.now(), value });
+    if (SEARCH_CACHE.size > 40) {
+      const oldestKey = SEARCH_CACHE.keys().next().value;
+      SEARCH_CACHE.delete(oldestKey);
+    }
+  }
+  return value;
 }

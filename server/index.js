@@ -704,6 +704,14 @@ app.post('/api/test-notification', async (_req, res) => {
   res.json({ ok: true, delivery });
 });
 
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled rejection:', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+});
+
 const PORT = Number(process.env.PORT || 3000);
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`My Assistant server running at http://localhost:${PORT}`);

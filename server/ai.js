@@ -53,13 +53,17 @@ function formatWebFallbackReply(web, apiKeyInvalid = false) {
 
 function parseAssistantOutput(rawText) {
   const text = String(rawText || '').trim();
-  const actionMatch = text.match(/<ACTION>\s*([\s\S]*?)\s*<\/ACTION>/i);
-  let reply = text.replace(/<ACTION>[\s\S]*?<\/ACTION>/gi, '').trim();
+  const actionMatch = text.match(/<ACTION>\s*([\s\S]*?)\s*(?:<\/ACTION>|$)/i);
+  let reply = text.replace(/<ACTION>[\s\S]*?(?:<\/ACTION>|$)/gi, '').trim();
   let actionData = { action: 'chat', reminder: null, cancelQuery: null, note: null, noteQuery: null };
 
   if (actionMatch) {
     try {
-      const parsed = JSON.parse(actionMatch[1]);
+      const cleanedJson = actionMatch[1]
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson);
       actionData = {
         action: parsed.action || 'chat',
         reminder: parsed.reminder || null,
@@ -139,7 +143,7 @@ export async function synthesizeFemaleVoice({ text, apiKey, voiceName = 'Leda' }
         role: 'user',
         parts: [
           {
-            text: `Speak in the exact same sweet, soft, gentle, youthful 18-year-old Bangladeshi girl's voice with clear natural Bengali pronunciation. Read only this text:\n${clean}`
+            text: clean
           }
         ]
       }
@@ -221,8 +225,15 @@ export async function processAssistantMessage({
       }).join('\n')
     : '(কোনো নোট নেই)';
 
+  const deterministicFallback = fallbackProcessMessage(text, { now, tzOffsetMinutes, pendingReminders });
+  const verifiedReminderHint = deterministicFallback.action === 'create_reminder' && deterministicFallback.reminder?.dueAtISO
+    ? `সঠিক নির্ধারিত রিমাইন্ডার সময় (নির্ভুল হিসাব): ${formatOffsetISO(new Date(deterministicFallback.reminder.dueAtISO), tzOffsetMinutes)} (কাজ: "${deterministicFallback.reminder.title}") — রিমাইন্ডার সেট করলে অবশ্যই এই exact dueAtISO ব্যবহার করবে।`
+    : '';
+
   const web = await runLiveWebSearch(text);
-  const useGoogleSearch = Boolean(!web.searched && !googleSearchBlocked && web.intent?.needsSearch);
+  const useGoogleSearch = Boolean(
+    process.env.ENABLE_GEMINI_GOOGLE_SEARCH === 'true' && !web.searched && !googleSearchBlocked && web.intent?.needsSearch
+  );
   const webContext = web.searched
     ? [
         'লাইভ ওয়েব ও নিউজ ফিড ফলাফল (এই মুহূর্তে ইন্টারনেট থেকে সংগৃহীত):',
@@ -236,6 +247,7 @@ export async function processAssistantMessage({
     'তুমি "সাথী" — ১৮ বছর বয়সী একজন বুদ্ধিমান, সৎ, মিষ্টি ও বিশ্বস্ত বাংলাভাষী মেয়ে পার্সোনাল অ্যাসিস্ট্যান্ট।',
     'তুমি সবসময় পরিষ্কার, প্রাকৃতিক ও শুদ্ধ বাংলায় কথা বলবে (ব্যবহারকারী ইংরেজিতে চাইলে কেবল তখনই ইংরেজি দেবে)।',
     `বর্তমান স্থানীয় তারিখ ও সময়: ${localNowISO} (UTC offset: ${tzOffsetMinutes} minutes).`,
+    ...(verifiedReminderHint ? [verifiedReminderHint] : []),
     `আসন্ন রিমাইন্ডার তালিকা:\n${pendingSummary}`,
     `বর্তমান নোট ও লেনদেন হিসাব তালিকা:\n${notesSummary}`,
     '',
@@ -267,7 +279,8 @@ export async function processAssistantMessage({
     '- কোনো নোট মুছে ফেলতে বললে:',
     '  <ACTION>{"action":"delete_note","noteQuery":"নোটের নাম বা id"}</ACTION>',
     '- নোট বা কার কাছে কত পাওনা/দেনা আছে জানতে চাইলে উপরের নোট তালিকা থেকে সঠিক হিসাব বলে শেষে যোগ করবে: <ACTION>{"action":"list_notes"}</ACTION>',
-    '- সাধারণ প্রশ্নোত্তর বা চ্যাটে কোনো <ACTION> ট্যাগ দেওয়ার দরকার নেই — সরাসরি পরিপূর্ণ বাংলা উত্তর লিখবে।'
+    '- সাধারণ প্রশ্নোত্তর বা চ্যাটে কোনো <ACTION> ট্যাগ দেওয়ার দরকার নেই — সরাসরি পরিপূর্ণ বাংলা উত্তর লিখবে।',
+    '- গুরুত্বপূর্ণ: রিমাইন্ডার সেট/বাতিল বা নোট তৈরি/আপডেট/ক্লোজ/মুছতে বললে উত্তরের শেষে অবশ্যই সঠিক <ACTION>{...}</ACTION> ট্যাগ যোগ করবে, না হলে কাজটি ডাটাবেজে সেভ হবে না।'
   ].join('\n');
 
   const recentHistory = Array.isArray(history) ? history.slice(-10) : [];
@@ -289,31 +302,44 @@ export async function processAssistantMessage({
     contents,
     generationConfig: {
       temperature: 0.15,
-      maxOutputTokens: 2048
+      maxOutputTokens: 1536
+    }
+  };
+  const minimalThinkingPayload = {
+    ...basePayload,
+    generationConfig: {
+      ...basePayload.generationConfig,
+      thinkingConfig: { thinkingLevel: 'minimal' }
     }
   };
   const payload = useGoogleSearch
-    ? { ...basePayload, tools: [{ google_search: {} }] }
-    : basePayload;
+    ? { ...minimalThinkingPayload, tools: [{ google_search: {} }] }
+    : minimalThinkingPayload;
 
   try {
-    // Prioritize verified fast models (for live voice calls, lead with fastest lite model)
-    const models = liveMode
+    const isQuickAction = deterministicFallback.action === 'create_reminder' || deterministicFallback.action === 'list_reminders';
+    // Prioritize verified fast models (for live voice calls or deterministic actions, lead with fastest lite model)
+    const models = (liveMode || isQuickAction)
       ? ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.6-flash', 'gemini-flash-latest']
       : ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-latest'];
+    const modelTimeout = isQuickAction ? 6000 : 11000;
     let res = null;
     for (const model of models) {
       try {
-        const activePayload = (!googleSearchBlocked && useGoogleSearch) ? payload : basePayload;
-        res = await callGeminiModel(model, apiKey.trim(), activePayload, 14000);
-        // If google_search grounding tool is unsupported (400) or quota-blocked (429), retry immediately without tools
-        if ((res.status === 400 || res.status === 429) && activePayload === payload) {
-          googleSearchBlocked = true;
-          res = await callGeminiModel(model, apiKey.trim(), basePayload, 12000);
+        const supportsMinimalThinking = model.startsWith('gemini-3-flash');
+        const preferredPayload = useGoogleSearch && !googleSearchBlocked
+          ? (supportsMinimalThinking ? payload : { ...basePayload, tools: [{ google_search: {} }] })
+          : (supportsMinimalThinking ? minimalThinkingPayload : basePayload);
+
+        res = await callGeminiModel(model, apiKey.trim(), preferredPayload, modelTimeout);
+        // Retry without tools / thinkingConfig if rejected (400/429)
+        if ((res.status === 400 || res.status === 429) && preferredPayload !== basePayload) {
+          if (res.status === 429 && useGoogleSearch) googleSearchBlocked = true;
+          res = await callGeminiModel(model, apiKey.trim(), basePayload, 10000);
         }
         if (res.ok) break;
         if (res.status !== 404 && res.status !== 503 && res.status !== 429) break;
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
       } catch {
         // timeout/network -> try next model
       }
@@ -379,6 +405,20 @@ export async function processAssistantMessage({
     }
 
     const parsed = parseAssistantOutput(rawText);
+    // Guarantee exact deterministic reminder creation & time even if Gemini omits <ACTION> or miscalculates time
+    if (deterministicFallback.action === 'create_reminder' && deterministicFallback.reminder?.dueAtISO) {
+      if (parsed.action !== 'create_reminder') {
+        parsed.action = 'create_reminder';
+        parsed.reminder = deterministicFallback.reminder;
+      } else {
+        parsed.reminder = {
+          ...(parsed.reminder || {}),
+          title: parsed.reminder?.title || deterministicFallback.reminder.title,
+          dueAtISO: deterministicFallback.reminder.dueAtISO
+        };
+      }
+    }
+
     return {
       action: parsed.action || 'chat',
       reply: parsed.reply,

@@ -48,4 +48,18 @@ assert.equal(normalizeDigits('১০টা ৩০ মিনিট'), '10টা 3
   assert.match(res.reply, /গুরুত্বপূর্ণ কাজ/);
 }
 
+// 7. Spoken Bengali hour word + digits: "আজ রাত আটটা 13 টার সময়"
+{
+  const res = fallbackProcessMessage('আচ্ছা তুমি আজ রাত আটটা 13 টার সময় একটা রিমাইন্ডার দিয়ে দাও', { now, tzOffsetMinutes: tz });
+  assert.equal(res.action, 'create_reminder');
+  assert.equal(res.reminder.dueAtISO, '2026-12-01T14:13:00.000Z'); // 20:13 +06:00
+}
+
+// 8. Spoken Bengali relative minutes: "পাঁচ মিনিট পর পানি খাব"
+{
+  const res = fallbackProcessMessage('পাঁচ মিনিট পর পানি খাব', { now, tzOffsetMinutes: tz });
+  assert.equal(res.action, 'create_reminder');
+  assert.equal(res.reminder.dueAtISO, '2026-12-01T13:05:00.000Z');
+}
+
 console.log('All parser tests passed!');

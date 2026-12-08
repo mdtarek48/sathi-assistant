@@ -7,6 +7,35 @@ export function normalizeDigits(text) {
   return String(text || '').replace(/[০-৯]/g, (d) => BN_DIGITS[d] ?? d);
 }
 
+const BN_HOUR_WORDS = [
+  ['বারো', '12'], ['বার', '12'], ['এগারো', '11'], ['এগার', '11'],
+  ['দশ', '10'], ['নয়', '9'], ['নয়', '9'], ['আট', '8'],
+  ['সাত', '7'], ['ছয়', '6'], ['ছয়', '6'], ['পাঁচ', '5'],
+  ['চার', '4'], ['তিন', '3'], ['দুই', '2'], ['দু', '2'], ['এক', '1']
+];
+
+const BN_NUMBER_WORDS = [
+  ['পঞ্চাশ', '50'], ['পয়তাল্লিশ', '45'], ['পঁয়তাল্লিশ', '45'], ['চল্লিশ', '40'],
+  ['পঁয়ত্রিশ', '35'], ['পঁয়ত্রিশ', '35'], ['ত্রিশ', '30'], ['পঁচিশ', '25'],
+  ['বিশ', '20'], ['পনেরো', '15'], ['পনের', '15'], ['চৌদ্দ', '14'],
+  ['তেরো', '13'], ['তের', '13'], ['বারো', '12'], ['এগারো', '11'],
+  ['দশ', '10'], ['নয়', '9'], ['নয়', '9'], ['আট', '8'],
+  ['সাত', '7'], ['ছয়', '6'], ['ছয়', '6'], ['পাঁচ', '5'],
+  ['চার', '4'], ['তিন', '3'], ['দুই', '2'], ['এক', '1']
+];
+
+function normalizeSpokenTime(text) {
+  let out = normalizeDigits(text);
+  for (const [word, num] of BN_HOUR_WORDS) {
+    out = out.replace(new RegExp(`(?<=^|\\s)${word}(?=\\s*(?:টা|টায়|টায়|বাজে))`, 'g'), num);
+  }
+  for (const [word, num] of BN_NUMBER_WORDS) {
+    out = out.replace(new RegExp(`(?<=^|\\s)${word}(?=\\s*(?:মিনিট|ঘ[ণ্টন]্টা|টা|টার|টায়|টায়))`, 'g'), num);
+    out = out.replace(new RegExp(`(?<=টা\\s*)${word}(?=\\s*(?:মিনিট|টা|টার|টায়|টায়|$))`, 'g'), num);
+  }
+  return out;
+}
+
 function hasReminderIntent(normalized) {
   const lower = normalized.toLowerCase();
   return /মনে\s*করিয়|মনে\s*করাই|মনে\s*রাখ|রিমাইন্ড|অ্যালার্ম|এলার্ম|ভুলে\s*না|remind|alarm|alert|notify|schedule/i.test(lower);
@@ -76,7 +105,7 @@ function extractClockTime(normalized, nowDate, tzOffsetMinutes) {
   }
 
   if (hour === null) {
-    const bnClock = normalized.match(/(\d{1,2})(?::(\d{2}))?\s*(?:টা|টায়|টায়|বাজে)(?:\s*(\d{1,2})\s*মিনিট)?/);
+    const bnClock = normalized.match(/(\d{1,2})(?::(\d{2}))?\s*(?:টা|টায়|টায়|বাজে)(?:\s*(\d{1,2})\s*(?:মিনিট|টা|টার|টায়|টায়)?)?/);
     if (bnClock) {
       hour = Number(bnClock[1]);
       minute = Number(bnClock[2] || bnClock[3] || 0);
@@ -145,15 +174,16 @@ function extractClockTime(normalized, nowDate, tzOffsetMinutes) {
 }
 
 function cleanTaskTitle(originalText) {
-  let title = normalizeDigits(originalText)
+  let title = normalizeSpokenTime(originalText)
     .replace(/(?:আমাকে|আমায়|আমায়)?\s*(?:একটু|দয়া করে)?\s*মনে\s*করিয়ে\s*(?:দিও|দেন|দাও|দেবে|দিবেন)?/g, '')
+    .replace(/(?:একটা|একটি)?\s*রিমাইন্ডার\s*(?:দিয়ে\s*দাও|দাও|দিন|সেট\s*করো|করে\s*দাও)?/g, '')
     .replace(/remind\s*me\s*(?:to|about)?/gi, '')
     .replace(/(?:আজকে|আজ|আগামীকাল|কালকে|কাল|পরশু|tomorrow|today)/gi, '')
     .replace(/(?:ভোর|সকাল|দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|রাতে)/g, '')
-    .replace(/(?:সাড়ে|সারে|সোয়া|পৌনে)?\s*\d{1,2}(?::\d{2})?\s*(?:টা|টায়|টায়|বাজে|am|pm)(?:\s*\d{1,2}\s*মিনিট)?/gi, '')
+    .replace(/(?:সাড়ে|সারে|সোয়া|পৌনে)?\s*\d{1,2}(?::\d{2})?\s*(?:টা|টার|টায়|টায়|বাজে|am|pm)(?:\s*\d{1,2}\s*(?:মিনিট|টা|টার|টায়|টায়)?)?/gi, '')
     .replace(/(?:in\s*)?\d+\s*(?:ঘ[ণ্টন]্টা|মিনিট|hours?|hrs?|minutes?|mins?)\s*(?:পর|পরে|later|from\s*now)?/gi, '')
     .replace(/আধা\s*ঘ[ণ্টন]্টা\s*(?:পর|পরে)/g, '')
-    .replace(/(?:আমার|একটা|একটি|সময়|সময়ে)\s*(?=গুরুত্বপূর্ণ|গুরুত্বপুর্ন|জরুরি)/g, '')
+    .replace(/(?:আচ্ছা\s*তুমি|তুমি|আমার|একটা|একটি|সময়|সময়ে)\s+/g, ' ')
     .replace(/\b(?:at|on|for)\b\s*$/gi, '')
     .replace(/[।,!?\-]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -188,7 +218,7 @@ export function formatLocalDate(isoString, tzOffsetMinutes = 360) {
 }
 
 export function fallbackProcessMessage(text, { now = new Date(), tzOffsetMinutes = 360, pendingReminders = [] } = {}) {
-  const normalized = normalizeDigits(text).trim();
+  const normalized = normalizeSpokenTime(text).trim();
 
   if (isListIntent(normalized)) {
     if (pendingReminders.length === 0) {

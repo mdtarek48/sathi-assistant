@@ -63,7 +63,12 @@ export function loadDb() {
 
 export function saveDb(db) {
   ensureDataDir();
+  const json = JSON.stringify(db, null, 2);
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DB_PATH);
+  try {
+    fs.writeFileSync(tmpPath, json, 'utf8');
+    fs.renameSync(tmpPath, DB_PATH);
+  } catch {
+    fs.writeFileSync(DB_PATH, json, 'utf8');
+  }
 }

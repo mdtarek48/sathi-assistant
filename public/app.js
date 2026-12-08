@@ -77,6 +77,8 @@ const confirmOkBtn = document.getElementById('confirmOkBtn');
 let activeAlarmReminder = null;
 let deferredInstallPrompt = null;
 let localTimers = new Map();
+const firedAlarmIds = new Set();
+let sharedAudioCtx = null;
 let currentAudio = null;
 let currentAudioUrl = null;
 let speechResolve = null;
@@ -227,21 +229,38 @@ async function speakText(text, btnEl = null) {
   }
 }
 
-function playAlarmChime() {
+function unlockAudioContext() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioCtx();
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+document.addEventListener('pointerdown', unlockAudioContext, { passive: true });
+document.addEventListener('keydown', unlockAudioContext, { passive: true });
+
+function playAlarmChime() {
+  try {
+    const ctx = unlockAudioContext();
+    if (!ctx) return;
     [0, 0.25, 0.5].forEach((delay, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.value = idx % 2 === 0 ? 880 : 1046.5;
-      gain.gain.setValueAtTime(0.25, ctx.currentTime + delay);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.2);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(ctx.currentTime + delay);
-      osc.stop(ctx.currentTime + delay + 0.22);
+      osc.stop(ctx.currentTime + delay + 0.24);
     });
   } catch {
     // Audio playback may require prior user gesture
@@ -273,6 +292,8 @@ async function showMobileNotification(title, body, tag) {
 }
 
 async function triggerAlarmAlert(reminder) {
+  if (!reminder?.id || firedAlarmIds.has(reminder.id)) return;
+  firedAlarmIds.add(reminder.id);
   activeAlarmReminder = reminder;
   const isOnline = navigator.onLine;
   alarmText.textContent = isOnline
@@ -283,7 +304,7 @@ async function triggerAlarmAlert(reminder) {
 
   // Always show task name prominently on mobile/desktop screen
   showMobileNotification(
-    'তোমার একটা কাজ আছে! — সাথী',
+    'তোমার একটা কাজ আছে! — My Assistant',
     reminder.title,
     reminder.id
   );
@@ -294,7 +315,7 @@ async function triggerAlarmAlert(reminder) {
   }
 
   // Offline voice announcement
-  await fallbackBrowserSpeak('তোমার একটা কাজ আছে');
+  await fallbackBrowserSpeak(`তোমার একটা কাজ আছে: ${reminder.title}`);
 }
 
 function formatRichText(text) {
@@ -403,23 +424,343 @@ function renderInitialMessages() {
   }
 }
 
+function syncRemindersToSw() {
+  if (!('serviceWorker' in navigator)) return;
+  const payload = { type: 'SYNC_REMINDERS', reminders: state.reminders };
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.controller.postMessage(payload);
+  }
+  navigator.serviceWorker.ready.then((reg) => {
+    reg.active?.postMessage(payload);
+  }).catch(() => {});
+}
+
+function getOfflineQueue(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function setOfflineQueue(key, arr) {
+  localStorage.setItem(key, JSON.stringify(arr));
+}
+
+function parseOfflineReminderOrChat(text) {
+  const bnMap = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+  let norm = String(text || '').replace(/[০-৯]/g, (d) => bnMap[d] ?? d).trim();
+  const bnWords = [
+    ['পঞ্চাশ', '50'], ['পঁয়তাল্লিশ', '45'], ['চল্লিশ', '40'], ['পঁয়ত্রিশ', '35'],
+    ['ত্রিশ', '30'], ['পঁচিশ', '25'], ['বিশ', '20'], ['পনেরো', '15'], ['পনের', '15'],
+    ['চৌদ্দ', '14'], ['তেরো', '13'], ['বারো', '12'], ['এগারো', '11'], ['দশ', '10'],
+    ['নয়', '9'], ['নয়', '9'], ['আট', '8'], ['সাত', '7'], ['ছয়', '6'], ['ছয়', '6'],
+    ['পাঁচ', '5'], ['চার', '4'], ['তিন', '3'], ['দুই', '2'], ['এক', '1']
+  ];
+  for (const [w, n] of bnWords) {
+    norm = norm.replace(new RegExp(`(^|\\s)${w}(?=\\s*(?:টা|টার|টায়|টায়|বাজে|মিনিট|ঘ[ণ্টন]্টা))`, 'g'), `$1${n}`);
+    norm = norm.replace(new RegExp(`(টা\\s*)${w}(?=\\s*(?:মিনিট|টা|টার|টায়|টায়|$))`, 'g'), `$1${n}`);
+  }
+  const lower = norm.toLowerCase();
+  const now = new Date();
+
+  if (/কি\s*কি\s*কাজ|কী\s*কী\s*কাজ|রিমাইন্ডার\s*(দেখা|লিস্ট|তালিকা|আছে)|my\s*reminders|list\s*reminders/i.test(lower)) {
+    const pending = state.reminders.filter((r) => r.status === 'pending');
+    if (pending.length === 0) {
+      return { action: 'list_reminders', reply: 'এই মুহূর্তে কোনো আসন্ন রিমাইন্ডার নেই।' };
+    }
+    const lines = pending.map((r, i) => `${i + 1}. ${r.title} (${new Date(r.dueAt).toLocaleString('bn-BD', { dateStyle: 'short', timeStyle: 'short' })})`);
+    return { action: 'list_reminders', reply: `আপনার আসন্ন রিমাইন্ডারগুলো:\n${lines.join('\n')}` };
+  }
+
+  let dueDate = null;
+  if (/আধা\s*ঘ[ণ্টন]্টা\s*(?:পর|পরে)/.test(norm)) {
+    dueDate = new Date(now.getTime() + 30 * 60 * 1000);
+  } else {
+    const hm = norm.match(/(\d+)\s*(?:ঘ[ণ্টন]্টা|hours?|hrs?)\s*(?:(\d+)\s*(?:মিনিট|minutes?|mins?))?\s*(?:পর|পরে|later|from\s*now)?/i);
+    const mm = norm.match(/(?:in\s*)?(\d+)\s*(?:মিনিট|minutes?|mins?)\s*(?:পর|পরে|later)?/i);
+    if (hm) {
+      const total = Number(hm[1] || 0) * 60 + Number(hm[2] || 0);
+      if (total > 0) dueDate = new Date(now.getTime() + total * 60 * 1000);
+    } else if (mm && Number(mm[1] || 0) > 0) {
+      dueDate = new Date(now.getTime() + Number(mm[1]) * 60 * 1000);
+    }
+  }
+
+  if (!dueDate) {
+    let dayOffset = 0;
+    if (/পরশু|day\s*after\s*tomorrow/i.test(norm)) dayOffset = 2;
+    else if (/আগামীকাল|কালকে|কাল\b|tomorrow/i.test(norm)) dayOffset = 1;
+
+    let hour = null;
+    let minute = 0;
+    let period = null;
+    if (/সকাল|ভোর/i.test(norm)) period = 'am';
+    else if (/দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|রাতে/i.test(norm)) period = 'pm';
+
+    const frac = norm.match(/(সাড়ে|সারে|সোয়া|পৌনে)\s*(\d{1,2})\s*(?:টা|টায়|টায়)/);
+    if (frac) {
+      hour = Number(frac[2]);
+      if (frac[1] === 'সাড়ে' || frac[1] === 'সারে') minute = 30;
+      else if (frac[1] === 'সোয়া') minute = 15;
+      else if (frac[1] === 'পৌনে') { hour = hour <= 1 ? 12 : hour - 1; minute = 45; }
+    } else {
+      const enM = norm.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+      const bnM = norm.match(/(\d{1,2})(?::(\d{2}))?\s*(?:টা|টায়|টায়|বাজে)(?:\s*(\d{1,2})\s*(?:মিনিট|টা|টার|টায়|টায়)?)?/);
+      const colM = norm.match(/\b(\d{1,2}):(\d{2})\b/);
+      if (enM) {
+        hour = Number(enM[1]);
+        minute = Number(enM[2] || 0);
+        period = enM[3].toLowerCase();
+      } else if (bnM) {
+        hour = Number(bnM[1]);
+        minute = Number(bnM[2] || bnM[3] || 0);
+      } else if (colM) {
+        hour = Number(colM[1]);
+        minute = Number(colM[2]);
+      }
+    }
+
+    if (hour !== null && hour <= 23 && minute <= 59) {
+      const candidate = new Date(now);
+      candidate.setDate(candidate.getDate() + dayOffset);
+      candidate.setSeconds(0, 0);
+      if (period === 'am') {
+        const h24 = hour === 12 ? 0 : hour;
+        candidate.setHours(h24, minute, 0, 0);
+        if (dayOffset === 0 && candidate.getTime() <= now.getTime()) candidate.setDate(candidate.getDate() + 1);
+      } else if (period === 'pm') {
+        let h24 = hour < 12 ? hour + 12 : hour;
+        if (/রাত|রাতে/.test(norm) && hour === 12) h24 = 0;
+        candidate.setHours(h24, minute, 0, 0);
+        if (dayOffset === 0 && candidate.getTime() <= now.getTime()) candidate.setDate(candidate.getDate() + 1);
+      } else if (hour <= 12) {
+        const amC = new Date(candidate); amC.setHours(hour === 12 ? 0 : hour, minute, 0, 0);
+        const pmC = new Date(candidate); pmC.setHours(hour === 12 ? 12 : hour + 12, minute, 0, 0);
+        if (dayOffset > 0) dueDate = amC;
+        else if (amC.getTime() > now.getTime()) dueDate = amC;
+        else if (pmC.getTime() > now.getTime()) dueDate = pmC;
+        else { amC.setDate(amC.getDate() + 1); dueDate = amC; }
+      } else {
+        candidate.setHours(hour, minute, 0, 0);
+        if (dayOffset === 0 && candidate.getTime() <= now.getTime()) candidate.setDate(candidate.getDate() + 1);
+      }
+      if (!dueDate) dueDate = candidate;
+    }
+  }
+
+  const hasIntent = /মনে\s*করিয়|মনে\s*করাই|মনে\s*রাখ|রিমাইন্ড|অ্যালার্ম|এলার্ম|remind|alarm/i.test(lower);
+  const hasRel = /মিনিট\s*(?:পর|পরে)|ঘ[ণ্টন]্টা\s*(?:পর|পরে)|minutes?\s*(?:later|from)|hours?\s*(?:later|from)/i.test(norm);
+  if (dueDate && (hasIntent || hasRel)) {
+    const title = norm
+      .replace(/(?:আমাকে|আমায়|আমায়)?\s*(?:একটু|দয়া করে)?\s*মনে\s*করিয়ে\s*(?:দিও|দেন|দাও|দেবে|দিবেন)?/g, '')
+      .replace(/remind\s*me\s*(?:to|about)?/gi, '')
+      .replace(/(?:আজকে|আজ|আগামীকাল|কালকে|কাল|পরশু|tomorrow|today)/gi, '')
+      .replace(/(?:ভোর|সকাল|দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|রাতে)/g, '')
+      .replace(/(?:সাড়ে|সারে|সোয়া|পৌনে)?\s*\d{1,2}(?::\d{2})?\s*(?:টা|টায়|টায়|বাজে|am|pm)(?:\s*\d{1,2}\s*মিনিট)?/gi, '')
+      .replace(/(?:in\s*)?\d+\s*(?:ঘ[ণ্টন]্টা|মিনিট|hours?|hrs?|minutes?|mins?)\s*(?:পর|পরে|later|from\s*now)?/gi, '')
+      .replace(/আধা\s*ঘ[ণ্টন]্টা\s*(?:পর|পরে)/g, '')
+      .replace(/[।,!?\-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'গুরুত্বপূর্ণ কাজ';
+    return {
+      action: 'create_reminder',
+      reminder: { title, dueAt: dueDate.toISOString() },
+      reply: `ঠিক আছে (অফলাইন মোড)! "${title}" এর জন্য ${dueDate.toLocaleString('bn-BD', { dateStyle: 'short', timeStyle: 'short' })}-এ রিমাইন্ডার সেট করেছি। সময় হলেই অ্যালার্ম দেব।`
+    };
+  }
+
+  if (/কয়টা\s*বাজে|সময়\s*কত|what\s*time/i.test(lower)) {
+    return { action: 'chat', reply: `এখন সময় ${now.toLocaleTimeString('bn-BD', { timeStyle: 'short' })}।` };
+  }
+  if (/আজ(?:কের)?\s*(?:কত\s*)?তারিখ|আজ\s*(?:কী|কি)\s*বার|what\s*date/i.test(lower)) {
+    return { action: 'chat', reply: `আজ ${now.toLocaleDateString('bn-BD', { dateStyle: 'full' })}।` };
+  }
+  if (/তোমার\s*নাম|তুমি\s*কে/i.test(lower)) {
+    return { action: 'chat', reply: 'আমার নাম সাথী! এখন অফলাইন মোডে আছি, তবে আপনার রিমাইন্ডার সেট করতে ও দেখাতে পারি।' };
+  }
+  return null;
+}
+
+function checkDueLocalReminders() {
+  const now = Date.now();
+  let changed = false;
+  for (const r of state.reminders) {
+    if (r.status !== 'pending') continue;
+    const dueMs = new Date(r.dueAt).getTime();
+    if (!Number.isNaN(dueMs) && dueMs <= now) {
+      r.status = 'sent';
+      changed = true;
+      triggerAlarmAlert(r);
+      if (navigator.onLine && !String(r.id).startsWith('local-')) {
+        fetch(`/api/reminders/${r.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'sent' })
+        }).catch(() => {});
+      }
+    }
+  }
+  if (changed) {
+    saveRemindersCache();
+    renderReminders();
+    syncRemindersToSw();
+  }
+}
+
 function scheduleLocalTimers() {
   for (const t of localTimers.values()) clearTimeout(t);
   localTimers.clear();
+  checkDueLocalReminders();
   const now = Date.now();
   for (const r of state.reminders) {
     if (r.status !== 'pending') continue;
     const ms = new Date(r.dueAt).getTime() - now;
     if (ms > 0 && ms < 24 * 60 * 60 * 1000) {
       const id = setTimeout(() => {
-        r.status = 'sent';
-        saveRemindersCache();
-        renderReminders();
-        triggerAlarmAlert(r);
-        if (navigator.onLine) loadReminders();
-      }, ms);
+        checkDueLocalReminders();
+      }, ms + 50);
       localTimers.set(r.id, id);
     }
+  }
+  syncRemindersToSw();
+}
+
+async function createReminderLocalOrOnline({ title, dueAt }) {
+  const localItem = {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: String(title || 'গুরুত্বপূর্ণ কাজ').trim(),
+    dueAt: new Date(dueAt).toISOString(),
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+    pendingSync: true
+  };
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/reminders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: localItem.title, dueAt: localItem.dueAt })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        await loadReminders();
+        return data.reminder;
+      }
+    } catch {}
+  }
+  state.reminders.push(localItem);
+  state.reminders.sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
+  saveRemindersCache();
+  renderReminders();
+  scheduleLocalTimers();
+  return localItem;
+}
+
+async function updateReminderLocalOrOnline(id, patch) {
+  const target = state.reminders.find((r) => r.id === id);
+  if (target) {
+    if (patch.status) target.status = patch.status;
+    if (patch.dueAt) target.dueAt = patch.dueAt;
+    if (patch.status === 'pending') firedAlarmIds.delete(id);
+    saveRemindersCache();
+    renderReminders();
+    scheduleLocalTimers();
+  }
+  if (String(id).startsWith('local-')) return;
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(`/api/reminders/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (res.ok) {
+        await loadReminders();
+        return;
+      }
+    } catch {}
+  }
+  const patches = getOfflineQueue('sathi_offline_patches');
+  patches.push({ id, patch });
+  setOfflineQueue('sathi_offline_patches', patches);
+}
+
+async function deleteReminderLocalOrOnline(id) {
+  state.reminders = state.reminders.filter((r) => r.id !== id);
+  saveRemindersCache();
+  renderReminders();
+  scheduleLocalTimers();
+  if (String(id).startsWith('local-')) return;
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(`/api/reminders/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        await loadReminders();
+        return;
+      }
+    } catch {}
+  }
+  const dels = getOfflineQueue('sathi_offline_deletes');
+  if (!dels.includes(id)) dels.push(id);
+  setOfflineQueue('sathi_offline_deletes', dels);
+}
+
+async function syncOfflineReminders() {
+  if (!navigator.onLine) return;
+  const unsynced = state.reminders.filter((r) => r.pendingSync);
+  if (unsynced.length > 0) {
+    const remaining = [];
+    for (const r of state.reminders) {
+      if (!r.pendingSync) {
+        remaining.push(r);
+        continue;
+      }
+      try {
+        const res = await fetch('/api/reminders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: r.title, dueAt: r.dueAt })
+        });
+        if (!res.ok) remaining.push(r);
+      } catch {
+        remaining.push(r);
+      }
+    }
+    state.reminders = remaining;
+    saveRemindersCache();
+  }
+
+  const patches = getOfflineQueue('sathi_offline_patches');
+  if (patches.length > 0) {
+    const left = [];
+    for (const item of patches) {
+      try {
+        const res = await fetch(`/api/reminders/${item.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item.patch)
+        });
+        if (!res.ok && res.status !== 404) left.push(item);
+      } catch {
+        left.push(item);
+      }
+    }
+    setOfflineQueue('sathi_offline_patches', left);
+  }
+
+  const dels = getOfflineQueue('sathi_offline_deletes');
+  if (dels.length > 0) {
+    const left = [];
+    for (const id of dels) {
+      try {
+        const res = await fetch(`/api/reminders/${id}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) left.push(id);
+      } catch {
+        left.push(id);
+      }
+    }
+    setOfflineQueue('sathi_offline_deletes', left);
   }
 }
 
@@ -458,24 +799,14 @@ function renderReminders() {
       doneBtn.className = 'small-btn';
       doneBtn.textContent = '✓';
       doneBtn.title = 'সম্পন্ন';
-      doneBtn.onclick = async () => {
-        await fetch(`/api/reminders/${r.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'done' })
-        });
-        loadReminders();
-      };
+      doneBtn.onclick = () => updateReminderLocalOrOnline(r.id, { status: 'done' });
       actions.appendChild(doneBtn);
     }
     const delBtn = document.createElement('button');
     delBtn.className = 'small-btn';
     delBtn.textContent = '🗑';
     delBtn.title = 'মুছুন';
-    delBtn.onclick = async () => {
-      await fetch(`/api/reminders/${r.id}`, { method: 'DELETE' });
-      loadReminders();
-    };
+    delBtn.onclick = () => deleteReminderLocalOrOnline(r.id);
     actions.appendChild(delBtn);
 
     card.append(info, actions);
@@ -503,7 +834,11 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
 async function loadReminders() {
   try {
     const data = await fetchJsonWithTimeout('/api/reminders', {}, 7000);
-    state.reminders = data.reminders || [];
+    const localPending = state.reminders.filter((r) => r.pendingSync);
+    const serverList = data.reminders || [];
+    state.reminders = [...serverList, ...localPending].sort(
+      (a, b) => new Date(a.dueAt) - new Date(b.dueAt)
+    );
     saveRemindersCache();
     renderReminders();
     scheduleLocalTimers();
@@ -552,9 +887,44 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
   const typingEl = appendTypingIndicator();
   const tzOffsetMinutes = -new Date().getTimezoneOffset();
 
+  const handleOfflineReply = async () => {
+    const offline = parseOfflineReminderOrChat(clean);
+    typingEl.remove();
+    if (offline) {
+      if (offline.action === 'create_reminder' && offline.reminder) {
+        await createReminderLocalOrOnline(offline.reminder);
+      }
+      appendMessage('assistant', offline.reply, 'সাথী (অফলাইন মোড)');
+      state.history.push({ role: 'assistant', text: offline.reply });
+      saveHistory();
+      if (fromLive) {
+        setLiveUi('speaking', 'সাথী বলছে (অফলাইন)...', offline.reply);
+        await fallbackBrowserSpeak(offline.reply);
+        state.liveBusy = false;
+        if (state.liveCallActive) setTimeout(() => startLiveListening(), 200);
+      }
+      return true;
+    }
+    return false;
+  };
+
+  if (!navigator.onLine) {
+    if (await handleOfflineReply()) return;
+    typingEl.remove();
+    const offlineMsg = 'আপনি এখন অফলাইনে আছেন। অফলাইনেও আমাকে দিয়ে রিমাইন্ডার সেট করাতে পারেন (যেমন: "৫ মিনিট পর মনে করিয়ে দিও")।';
+    appendMessage('assistant', offlineMsg, 'সাথী (অফলাইন মোড)');
+    if (fromLive) {
+      setLiveUi('speaking', 'অফলাইন মোড', offlineMsg);
+      await fallbackBrowserSpeak(offlineMsg);
+      state.liveBusy = false;
+      if (state.liveCallActive) setTimeout(() => startLiveListening(), 1000);
+    }
+    return;
+  }
+
   try {
     let data = null;
-    const maxAttempts = 3;
+    const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const res = await fetch('/api/chat', {
@@ -573,7 +943,7 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
         if (!res.ok || !ct.includes('application/json')) {
           if (attempt < maxAttempts && (res.status >= 502 || res.status === 0)) {
             typingEl.textContent = 'সার্ভার জেগে উঠছে, উত্তর আনা হচ্ছে...';
-            await new Promise((r) => setTimeout(r, 2500));
+            await new Promise((r) => setTimeout(r, 2000));
             continue;
           }
           throw new Error(`Server error ${res.status}`);
@@ -581,9 +951,10 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
         data = await res.json();
         break;
       } catch (err) {
+        if (!navigator.onLine) throw err;
         if (attempt < maxAttempts) {
           typingEl.textContent = 'সার্ভারের সাথে সংযোগ হচ্ছে, একটু অপেক্ষা করুন...';
-          await new Promise((r) => setTimeout(r, 2500));
+          await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
         throw err;
@@ -638,6 +1009,7 @@ async function sendUserMessage(text, { fromLive = false } = {}) {
       playReply();
     }
   } catch {
+    if (await handleOfflineReply()) return;
     typingEl.remove();
     const errMsg = 'সার্ভারের সাথে সংযোগ পাওয়া যাচ্ছে না।';
     appendMessage('assistant', errMsg);
@@ -679,13 +1051,8 @@ document.getElementById('manualReminderForm').addEventListener('submit', async (
   const title = document.getElementById('manualTitle').value.trim();
   const timeVal = document.getElementById('manualTime').value;
   if (!title || !timeVal) return;
-  await fetch('/api/reminders', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, dueAt: new Date(timeVal).toISOString() })
-  });
+  await createReminderLocalOrOnline({ title, dueAt: new Date(timeVal).toISOString() });
   document.getElementById('manualTitle').value = '';
-  loadReminders();
 });
 
 // Voice Recognition (single tap + Live Call loop)
@@ -1000,12 +1367,7 @@ document.getElementById('dismissAlarmBtn').addEventListener('click', async () =>
   alarmModal.classList.add('hidden');
   stopCurrentSpeech();
   if (activeAlarmReminder && !String(activeAlarmReminder.id).startsWith('test-')) {
-    await fetch(`/api/reminders/${activeAlarmReminder.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'done' })
-    });
-    loadReminders();
+    await updateReminderLocalOrOnline(activeAlarmReminder.id, { status: 'done' });
   }
 });
 
@@ -1014,12 +1376,7 @@ document.getElementById('snoozeAlarmBtn').addEventListener('click', async () => 
   stopCurrentSpeech();
   if (activeAlarmReminder && !String(activeAlarmReminder.id).startsWith('test-')) {
     const snoozeAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    await fetch(`/api/reminders/${activeAlarmReminder.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dueAt: snoozeAt, status: 'pending' })
-    });
-    loadReminders();
+    await updateReminderLocalOrOnline(activeAlarmReminder.id, { dueAt: snoozeAt, status: 'pending' });
   }
 });
 
@@ -1591,33 +1948,70 @@ async function submitAccountTransaction(op) {
 ledgerSubBtn.addEventListener('click', () => submitAccountTransaction('sub'));
 ledgerAddBtn.addEventListener('click', () => submitAccountTransaction('add'));
 
+let isServerConnected = false;
+let isWakingUp = false;
+
 async function wakeUpServerAndInit() {
   renderReminders();
   renderNotes();
   scheduleLocalTimers();
 
   if (!navigator.onLine) {
+    isServerConnected = false;
     setStatusBadge('অফলাইন মোড', 'offline');
     return;
   }
+  if (isWakingUp) return;
+  isWakingUp = true;
 
-  for (let attempt = 1; attempt <= 24; attempt++) {
-    try {
-      await fetchJsonWithTimeout('/api/ping', { cache: 'no-store' }, 5000);
-      setStatusBadge('অনলাইন • প্রস্তুত');
-      await Promise.all([loadReminders(), loadNotes()]);
-      connectSse();
-      return;
-    } catch {
-      setStatusBadge(
-        attempt === 1 ? 'সার্ভার চালু হচ্ছে...' : `সার্ভার জেগে উঠছে... (${attempt})`,
-        'waking'
-      );
-      await new Promise((r) => setTimeout(r, 2500));
+  try {
+    for (let attempt = 1; attempt <= 24; attempt++) {
+      try {
+        await fetchJsonWithTimeout('/api/ping', { cache: 'no-store' }, 5000);
+        isServerConnected = true;
+        setStatusBadge('অনলাইন • প্রস্তুত');
+        await syncOfflineReminders();
+        await Promise.all([loadReminders(), loadNotes()]);
+        connectSse();
+        return;
+      } catch {
+        isServerConnected = false;
+        setStatusBadge(
+          attempt === 1 ? 'সার্ভার চালু হচ্ছে...' : `সার্ভার জেগে উঠছে... (${attempt})`,
+          'waking'
+        );
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+    setStatusBadge('সার্ভার সাড়া দিচ্ছে না', 'offline');
+  } finally {
+    isWakingUp = false;
+  }
+}
+
+// 1-second exact-time reminder watchdog + immediate wake check
+setInterval(checkDueLocalReminders, 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    checkDueLocalReminders();
+    if (!isServerConnected && navigator.onLine) {
+      wakeUpServerAndInit();
     }
   }
+});
+window.addEventListener('focus', () => {
+  checkDueLocalReminders();
+  if (!isServerConnected && navigator.onLine) {
+    wakeUpServerAndInit();
+  }
+});
 
-  setStatusBadge('সার্ভার সাড়া দিচ্ছে না', 'offline');
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type === 'REMINDER_DUE_FROM_SW' && event.data.reminder) {
+      checkDueLocalReminders();
+    }
+  });
 }
 
 // Keep free-tier server awake while user has the app open
