@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDb, saveDb } from './store.js';
+import { initStore, isCloudDbActive, loadDb, saveDb } from './store.js';
 import { processAssistantMessage, synthesizeFemaleVoice } from './ai.js';
 import {
   addSseClient,
@@ -44,7 +44,7 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
   return res.status(404).json([]);
 });
 
-const initialDb = loadDb();
+const initialDb = await initStore();
 configureWebPush(initialDb.vapidKeys);
 startReminderScheduler();
 
@@ -57,6 +57,7 @@ app.get('/api/health', (_req, res) => {
   const db = loadDb();
   res.json({
     ok: true,
+    cloudDb: isCloudDbActive(),
     pendingReminders: db.reminders.filter((r) => r.status === 'pending').length,
     pushSubscriptions: db.subscriptions.length,
     hasGeminiKey: Boolean(db.settings?.geminiApiKey),
